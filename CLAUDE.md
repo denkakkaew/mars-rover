@@ -99,6 +99,15 @@ Driving is still the primary line of work.
   GPIO27 and GPIO32 are all out of service. Implemented by firmware 0.3.0; its §4 is the bring-up, wheels off the
   ground. **Never flash 0.2.x onto this board with the ESC connected**: it puts 1.5 kHz PWM
   on GPIO32
+- [docs/control-box.md](docs/control-box.md) — **the joystick control box, started
+  2026-11-14 on branch `control-box`**: an Arduino Nano with two 5 kΩ joysticks (drive on
+  A0/A1, camera on A2/A3; the sticks' push switches are not used), an input device for the *console* that never
+  talks to the rover. Nano → USB serial → [tools/control_box.py](tools/control_box.py) →
+  UDP `127.0.0.1:8766` → console. **Step CB.1 passed on the bench 2026-11-15** (COM7, no
+  invert or swap flags needed); **the console does not listen yet (CB.2).** `[env:controlbox]` is `atmelavr`, a
+  different architecture from every other env, and `control_box.cpp` is excluded from
+  `[env:esp32dev]` like the bench sketches. `python tools/test_control_box.py` is its
+  host check
 - [console/](console/) — Godot 4 touchscreen operator console
 - [firmware/](firmware/) — PlatformIO / Arduino-ESP32 rover firmware
 
@@ -136,6 +145,7 @@ python -m platformio run -e motortest -t upload -t monitor # step 1.3 motor benc
 python -m platformio run -e xiaocam -t upload -t monitor   # step 2.0b.1x camera bring-up
 python -m platformio run -e xiaostream -t upload -t monitor # step 2.0b.2 Wi-Fi camera
 python -m platformio run -e xiaodetect -t upload -t monitor # step 2.0e live detection
+python -m platformio run -e controlbox -t upload           # step CB.1 joystick box (a Nano)
 ```
 
 **Seven bench sketches sit alongside `main.cpp`, each in its own env, and they do not all
