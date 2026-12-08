@@ -1,5 +1,5 @@
 @echo off
-rem Launch the operator station: the vision detector in its own window, then the console.
+rem Launch the operator station: the vision detector, minimised, then the console.
 rem
 rem   run-all.bat                          camera at %CAMERA_URL%, or the default below
 rem   run-all.bat http://192.168.1.39      camera board's base URL (xiaostream)
@@ -7,7 +7,13 @@ rem
 rem The detector posts to the console's detection API on 127.0.0.1:8765; it does not mind
 rem starting first, and the console shows DETECTOR OFFLINE until its snapshots arrive.
 rem Set ROVER_URL beforehand to point the console at tools\fake_rover.py, as with
-rem run-console.bat. Close the detector with q or Esc in its video window.
+rem run-console.bat.
+rem
+rem One screen (step SV.2, docs\single-screen-plan.md): the detector opens no window of its
+rem own. It re-serves its annotated video on http://127.0.0.1:8767/stream and the console
+rem shows it in its video panel. To stop the detector, restore its minimised window from
+rem the taskbar and press Ctrl+C. For the old full-screen detector window, run
+rem vision\detect_stream.py by hand without --no-window.
 
 setlocal
 
@@ -22,7 +28,7 @@ if errorlevel 1 (
 
 echo Starting vision detector against %CAMERA_URL% ...
 rem cmd /k keeps the window open if the detector exits, so its error stays readable.
-start "Vision detector" cmd /k python "%~dp0vision\detect_stream.py" --url %CAMERA_URL%
+start "Vision detector" /min cmd /k python "%~dp0vision\detect_stream.py" --url %CAMERA_URL% --no-window --serve 8767
 
 echo Starting operator console ...
 call "%~dp0run-console.bat"

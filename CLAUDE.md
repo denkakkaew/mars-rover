@@ -229,8 +229,19 @@ the boxes itself.
 `detect_stream.py --no-window --serve 8767` drops its OpenCV window and re-serves the
 annotated frames (boxes and `OBJECT NN%` only, no banner) as MJPEG on
 `127.0.0.1:8767/stream`, for a video panel inside the console. Loopback only — the rover's
-control link is not in the path. SV.1 (the detector side) is built; the console panel (SV.2)
-and the video-centre layout (SV.3) are not, so `run-all.bat` still opens the old window.
+control link is not in the path. **SV.1 (the detector side), SV.2 (the console's video
+feed and panel) and SV.3 (the video-centre layout) are built**, awaiting the user's check
+against the real camera. Since SV.3 the video fills the centre (1144 × 858 at 1920 × 1080)
+between two fixed 340 px columns: every rover control on the left (drive, then the camera
+stick) and analysis alone on the right. The nudge buttons are gone (2026-12-08);
+console-layout.md §3 has the measurements. On Windows the detector's video port is bound
+with `SO_EXCLUSIVEADDRUSE`, because `http.server`'s `SO_REUSEADDR` let a second detector
+share :8767 and hand the console a dead stream. [console/scripts/video_feed.gd](console/scripts/video_feed.gd)
+owns the video transport the way `rover_link.gd` owns the link: every socket read and JPEG
+decode runs on a worker thread, because a main-thread stall delays the 150 ms drive repeat
+(R1). It goes STALE after 1 s without a frame, and a stale picture is dimmed and labelled,
+never shown as live. `run-all.bat` now starts the detector minimised with `--no-window
+--serve 8767`, so the console's video panel is the operator's only view.
 
 This departed from step 2.0's original design (detection on the board, a colour code in a
 `tag` frame). **Accepted 2026-09-26** with the other three drifts — the XIAO for the
@@ -533,7 +544,8 @@ file, otherwise it lands in the Godot user data folder and the path is printed a
   (alternative label→composition file), `DETECTION_API_PORT` / `DETECTION_API_BIND` (where
   the detector's API listens; default `127.0.0.1:8765`), `CONTROL_BOX_PORT` /
   `CONTROL_BOX_BIND` (where the joystick box's UDP listener binds; default
-  `127.0.0.1:8766`).
+  `127.0.0.1:8766`), `VIDEO_URL` (the MJPEG stream the video panel shows; default
+  `http://127.0.0.1:8767/stream`).
 - [console/scripts/detection_api.gd](console/scripts/detection_api.gd) is the console's
   one inbound API, fed by [vision/detect_stream.py](vision/detect_stream.py), which only
   reports detections at or above `--min-confidence` (0.70). Two verbs:

@@ -57,6 +57,7 @@ const COLOR_WARN := Color("ffb300")
 const COLOR_FAULT := Color("ff5252")
 const COLOR_IDLE := Color("78909c")
 
+## The heading still counts every analysed sample; this is how many are listed.
 const LOG_ROWS_SHOWN := 5
 
 @onready var _status: Label = $Column/Signal/Status

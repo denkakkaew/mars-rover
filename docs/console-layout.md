@@ -41,50 +41,83 @@ so a bad layout reports itself rather than being discovered on the bench:
 ```
 Touch audit — assuming 15.6" 1920x1080 panel, 5.56 px/mm, 83 px minimum
     viewport actually 1920 x 1080
-    DriveStick  461 x  461 px    82.9 x  82.9 mm   ok
-    HeadStick   636 x  636 px   114.4 x 114.4 mm   ok
-    Stop        328 x  100 px    59.0 x  18.0 mm   ok
-    SpeedMode   329 x  100 px    59.2 x  18.0 mm   ok
-    NudgeLeft   157 x  100 px    28.2 x  18.0 mm   ok
-    ...
-    all 9 controls clear 15 mm
+    DriveStick  260 x  260 px    46.8 x  46.8 mm   ok
+    HeadStick   260 x  260 px    46.8 x  46.8 mm   ok
+    Stop        150 x  100 px    27.0 x  18.0 mm   ok
+    SpeedMode   150 x  100 px    27.0 x  18.0 mm   ok
+    MastCentre  149 x  100 px    26.8 x  18.0 mm   ok
+    Analyse     308 x  100 px    55.4 x  18.0 mm   ok
+    all 6 controls clear 15 mm
 ```
+
+That is the SV.3 layout, fullscreen at 1920 × 1080 (2026-12-08).
 
 **The drive and camera controls are thumbsticks, not button grids** (branch `ui-improve`,
 [virtual_joystick.gd](../console/scripts/virtual_joystick.gd)). A stick is audited on the
 diameter of its drawn circle, not the rectangle it sits in. The smallest targets are now
-the 100 px rows (STOP, SPEED, the nudges, CENTRE) at 18.0 mm — 1.2× the minimum on their
+the 100 px rows (STOP, SPEED, CENTRE, ANALYSE) at 18.0 mm — 1.2× the minimum on their
 short axis.
 
 The audit warns and marks its own figures untrustworthy if the viewport is not the assumed
 size — which is what happens in a headless run, where there is no window and the viewport
-comes out square (1920 × 1920). **Millimetre figures are only meaningful from a windowed
-run at the target resolution.**
+comes out square (1920 × 1920). **Millimetre figures are only meaningful from a run at the
+target resolution.** On a 1080-line monitor, `--resolution 1920x1080` is not quite that:
+Windows trims the window to fit its title bar, and the `expand` stretch aspect widens the
+canvas to about 1954 × 1080. Use `--fullscreen` for exact figures.
 
 ## 3. Region map
 
+**The video is the centre of the screen** (step SV.3, 2026-12-08,
+[single-screen-plan.md](single-screen-plan.md)). Measured fullscreen at 1920 × 1080:
+
 ```
 +------------------------------------------------------------------------------+
-| TELEMETRY STRIP            link · mode · battery · rssi · rtt/p95             |  ~72 px
-+------------------------------------------------------------------------------+
-| SUBSYSTEMS   drive · pan/tilt · detector                     firmware / caps  |  ~72 px
-+---------------------+--------------------------------+-----------------------+
-|                     |                                |                       |
-|  CAMERA PAN/TILT    |  DRIVE                         |  ANALYSIS             |
-|                     |                                |                       |
-|      .-----.        |           .-----.              |     signal meter      |
-|     /   o   \       |          /  :o:  \             |                       |
-|     \       /       |          \  : :  /             |     composition       |  ~840 px
-|      '-----'        |           '-----'              |      report card      |
-|    [ CENTRE ]       |   [ STOP ]     [ SPEED ]       |                       |
-|   PAN +0  TILT +0   |   [ARC L][FWD][BACK][ARC R]    |      session log      |
-|   507 px / 0.62     |        818 px / 1.00           |    507 px / 0.62      |
-+---------------------+--------------------------------+-----------------------+
+| link · mode · battery · rssi · rtt/p95                                        |  40 px
+| SUBSYSTEMS  drive · pan/tilt · detector · control box · video   fw / caps …  |  40 px
++----------+------------------------------------------------+------------------+
+| DRIVE    |                                                | ANALYSIS         |
+|  stick   |                                                |  status, bar     |
+|  260 px  |              VIDEO  1144 x 858                 |  [ ANALYSE ]     |
+|[STOP][SPD]             (640 x 480 at 4:3)                |  report card     |
+| key hint |                                                |                  |
++----------+                                                |                  |
+| CAMERA   |                                                |                  |
+|  stick   |                                                |  session log     |
+|  260 px  |                                                |  (last 5)        |
+|[CENTRE] pan/tilt | OBJECT DETECTED              15.2 fps  |                  |
++----------+------------------------------------------------+------------------+
+   340 px                    expands                           340 px
 ```
 
-Widths are `size_flags_stretch_ratio` on three panels in one `HBoxContainer`, so the split
-holds at any resolution. Drive gets the centre and the largest share; the two hands rest
-naturally on the outer panels.
+- **The side columns are fixed at 340 px** (`custom_minimum_size`) and the video takes
+  everything else, so a wider screen widens the picture rather than the controls.
+- **The control box is meant to be the main way to drive**, so the on-screen sticks are
+  smaller. **Both are 260 px, the same size on purpose** (the user's request, 2026-12-08),
+  which is what the left column's height allows with CENTRE under the camera stick: 515 +
+  419 px of the 960 available. Both are still well over the 83 px minimum.
+- **The left column holds every rover control**: drive on top, then the camera pan/tilt
+  stick with CENTRE and the pan/tilt angles on a row under it. The right column is analysis alone. Both moved there
+  at the user's request on 2026-12-08.
+- **There are no nudge buttons** (FWD, BACK, ARC L, ARC R, step S.13), also removed at the
+  user's request on 2026-12-08. Proportional steering since fw 0.3.0 makes small
+  corrections with the stick, and the control box is the main way to drive.
+  `rover_link.gd` still implements `nudge()`; nothing on screen calls it.
+- **STOP and SPEED share one row**, 150 px each. SPEED is two lines, "SPEED" over the mode,
+  at 20 px: "PRECISION" measures 104 px in the console font against the 110 px the button
+  leaves for text. STOP keeps 34 px.
+- **The two top rows stay two rows.** The plan drew them as one, but their worst-case texts
+  ("TELEMETRY STALE - DRIVE PAUSED", "PAN/TILT NOT FITTED", "VIDEO CONNECTING", a lossy RTT)
+  add up to about 2,040 px at a readable size. They are 20 px text with tighter padding
+  instead, 40 px each. The firmware label at the end of the second row gives way with an
+  ellipsis.
+- **The side panels use a smaller type scale**: labels 20 px and buttons 24 px, from a
+  sub-theme in `console.tscn`. STOP keeps 34 px and ANALYSE 30.
+- The video has its own panel, not part of the pan/tilt one, because the pan/tilt panel dims
+  whenever the rover link is down and the video does not depend on the rover. A picture more
+  than 1 s old is dimmed and labelled VIDEO STALE; with no stream the panel says NO VIDEO.
+
+The worst case fits with no overflow: a six-element report card, a full session log, and
+the longest texts in both top rows.
 
 **Both sticks are game-style: a fixed base and a knob that springs back to centre.**
 Output is x right / y up, -1..1, with a dead zone so a resting thumb commands nothing, and
@@ -110,7 +143,7 @@ which is the payoff for reserving space by *area* rather than by widget.
 
 | Region | Contents | Arrives at |
 |---|---|---|
-| Drive | drive stick (throttle + steer), stop, speed, nudges | **live** |
+| Drive | drive stick (throttle + steer), stop, speed | **live** (nudges removed 2026-12-08) |
 | Camera pan/tilt | pan/tilt stick (rate), centre | **live** (fw 0.2.0) |
 | Analysis | detection readout, ANALYSE, composition report card, session log | **live** (camera, 2026-09-26; analyse step 2026-10-08) |
 
@@ -129,7 +162,8 @@ stacked blocks, top to bottom, matching the order the operator needs them in Sce
 3. **Report card**: the sample name, its mineral class, then its elements by mass fraction,
    largest first, from `compositions.json` keyed by the detector label. It is filled only
    when an analysis completes.
-4. **Session log**: most recent first, five rows shown, one row per analysed sample.
+4. **Session log**: most recent first, five rows shown, one row per analysed sample. The
+   heading counts them all.
 
 **Detect → analyse → reveal (2026-10-08).** The detector only knows what an object *looks*
 like, so **no detector label and no manifest element ever reaches the screen**. The video
@@ -161,7 +195,10 @@ would claim a rock that is gone. The two are separated on purpose.
 The readiness row reports DRIVE and PAN/TILT from the handshake's `caps`, and DETECTOR from
 the detector's own heartbeat — it runs on this PC, not on the rover, so no `caps` token could
 describe it. DETECTOR is amber rather than red when offline: the rover is fine, the detector
-is usually just not started, but nothing gets identified without it.
+is usually just not started, but nothing gets identified without it. VIDEO is amber when
+it is not live for the same reason, and because since SV.2 it is the operator's only view of
+the arena. The firmware label at the end of the row is cut with an ellipsis when the chips
+need the room, with the full text on its tooltip.
 
 ## 4. Palette
 
