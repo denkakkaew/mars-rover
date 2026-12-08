@@ -841,6 +841,13 @@ returning AP recovers the rover without a power cycle; or fall back to SoftAP so
 can always reach it. **Not fixed — it changes boot behaviour of the safety-critical firmware
 and deserves its own gate.**
 
+**✅ Fixed in commit 70fc54b (2026-09-14)**, by the second option: `beginWifi()` /
+`serviceWifi()` in `main.cpp` start the join without waiting, bring the WebSocket server up
+regardless, and retry every `WIFI_RETRY_INTERVAL_MS` in the background; the status LED's fast
+flicker says "hunting for the AP". Recorded here 2026-12-08, when the finding was noticed
+still reading as open. Since firmware 0.3.1 the rover is also found by name, as
+`rover.local` (mDNS), and since 0.3.2 it takes a DHCP address rather than a static one.
+
 ### Still blocked
 
 | Blocker | Needs |

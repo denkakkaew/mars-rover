@@ -47,8 +47,10 @@ cd firmware
 python -m platformio run -e xiaostream -t upload -t monitor
 ```
 
-The monitor prints the IP once it joins. On 2026-09-26 it was **192.168.1.39**; use whatever
-yours prints. If the port will not appear at all: hold **BOOT**, tap **RESET**, release BOOT.
+The monitor prints the IP once it joins. On 2026-09-26 it was **192.168.1.39**. Since
+2026-12-08 the board also answers as **`rover-cam.local`** (mDNS), whatever its address,
+which is what the commands below use; if your network blocks `.local` names, substitute
+the IP yours prints. If the port will not appear at all: hold **BOOT**, tap **RESET**, release BOOT.
 
 The board serves two ports, and that split is deliberate — an MJPEG handler never returns, so
 a single-threaded server with a stream open starves every control endpoint:
@@ -77,8 +79,8 @@ focus, right way up. Fix the aim now, not after 400 frames.
 ### 2.2 Lock the sensor
 
 ```powershell
-curl http://192.168.1.39/lock
-curl http://192.168.1.39/status
+curl http://rover-cam.local/lock
+curl http://rover-cam.local/status
 ```
 
 `/status` must come back with `"agc":0, "aec":0, "awb":0`. **This is not optional.** With
@@ -97,7 +99,7 @@ colour cast after locking is harmless as long as it is the same in every session
 
 ```powershell
 cd ..
-python vision/capture.py --url http://192.168.1.39 --raw --lock `
+python vision/capture.py --url http://rover-cam.local --raw --lock `
     --session "green-sharp" --shots 100 --interval 0.5
 ```
 
@@ -120,7 +122,7 @@ Repeat per rock, one session each, changing `--session`.
 ### 2.4 One session of the empty floor
 
 ```powershell
-python vision/capture.py --url http://192.168.1.39 --raw --lock `
+python vision/capture.py --url http://rover-cam.local --raw --lock `
     --session "background" --shots 100 --interval 0.5
 ```
 
@@ -140,10 +142,10 @@ Move the lamp, open or close the blinds — make it visibly different. **Lock ag
 short round of every rock plus the floor:
 
 ```powershell
-curl http://192.168.1.39/lock
-python vision/capture.py --url http://192.168.1.39 --raw --lock --session "test-green-sharp"  --shots 20 --interval 0.5
-python vision/capture.py --url http://192.168.1.39 --raw --lock --session "test-red-round"    --shots 20 --interval 0.5
-python vision/capture.py --url http://192.168.1.39 --raw --lock --session "test-background"   --shots 20 --interval 0.5
+curl http://rover-cam.local/lock
+python vision/capture.py --url http://rover-cam.local --raw --lock --session "test-green-sharp"  --shots 20 --interval 0.5
+python vision/capture.py --url http://rover-cam.local --raw --lock --session "test-red-round"    --shots 20 --interval 0.5
+python vision/capture.py --url http://rover-cam.local --raw --lock --session "test-background"   --shots 20 --interval 0.5
 ```
 
 **These never train.** They are the only honest measurement you will get, and the one step
@@ -478,8 +480,8 @@ numpy 2.x and OpenCV 5 with nothing downgraded.
 # once, if the board is not already on the camera firmware
 python -m platformio run -e xiaostream -t upload -t monitor
 
-curl.exe -s http://192.168.1.39/lock
-python vision/detect_stream.py --url http://192.168.1.39
+curl.exe -s http://rover-cam.local/lock
+python vision/detect_stream.py --url http://rover-cam.local
 ```
 
 A window opens with the live view, a marker on each rock, and **HELIUM DETECTED** across the

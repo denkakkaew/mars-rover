@@ -164,7 +164,7 @@ On battery, no USB — the way the rover runs in the arena.
    measured limits (docs/protocol.md §9 item 1).
 
 A scripted version of steps 4–6 without the console, useful when the console itself is in
-doubt: connect to `ws://192.168.1.50:81/`, send `{"cmd":"hello","v":2}`, then
+doubt: connect to `ws://rover.local:81/`, send `{"cmd":"hello","v":2}`, then
 `{"cmd":"mast","pan":20,"tilt":10}` and watch the `pan`/`tilt` in telemetry.
 
 ## 7. Parts for the harness

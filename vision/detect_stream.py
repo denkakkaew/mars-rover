@@ -5,9 +5,9 @@ The board stays a camera. It serves MJPEG exactly as it does for capture (`xiaos
 step 2.0b.2), and everything else happens here, where a laptop CPU is roughly a hundred
 times faster than the ESP32-S3 and a model can be swapped without reflashing anything.
 
-    python vision/detect_stream.py --url http://192.168.1.39
-    python vision/detect_stream.py --url http://192.168.1.39 --threshold 0.7
-    python vision/detect_stream.py --url http://192.168.1.39 --no-console
+    python vision/detect_stream.py --url http://rover-cam.local
+    python vision/detect_stream.py --url http://rover-cam.local --threshold 0.7
+    python vision/detect_stream.py --url http://rover-cam.local --no-console
     python vision/detect_stream.py --bench 200          # measure, no window
     python vision/detect_stream.py --source ./some/frames/   # replay stills, no board
 
@@ -79,7 +79,7 @@ someone is watching. The server listens on loopback only -- it is the operator P
 to itself, and the rover's control link is nowhere in the path. --no-window drops the
 OpenCV window, so the console is the only thing on screen; Ctrl+C quits.
 
-    python vision/detect_stream.py --url http://192.168.1.39 --no-window --serve 8767
+    python vision/detect_stream.py --url http://rover-cam.local --no-window --serve 8767
 
 run-all.bat starts the detector exactly like that, minimised. Only one detector can hold the
 port: a second one stops with "is another detector already running?" rather than silently
@@ -263,18 +263,54 @@ def centre_crop(frame: np.ndarray, size: int) -> tuple[np.ndarray, int, int, int
 class StreamSource:
     """Frames from the board's MJPEG endpoint, with /snap as the fallback."""
 
+    # How soon a failing /snap may look the camera's name up again. A lookup for a board
+    # that is off can itself take seconds, so it is not repeated on every failed frame.
+    RERESOLVE_SEC = 5.0
+
     def __init__(self, base_url: str, stream_port: int = 81, timeout: float = 5.0):
         import requests
+        from urllib.parse import urlsplit
 
         self.requests = requests
-        self.base = base_url.rstrip("/")
-        host = self.base.split("//", 1)[-1].split("/")[0].split(":")[0]
-        self.stream_url = "http://%s:%d/stream" % (host, stream_port)
-        self.snap_url = self.base + "/snap"
+        base_url = base_url.rstrip("/")
+        if "//" not in base_url:
+            base_url = "http://" + base_url  # a bare "rover-cam.local" means the board
+        parts = urlsplit(base_url)
+        self.host = parts.hostname or ""
+        self.scheme = parts.scheme or "http"
+        self.port_part = ":%d" % parts.port if parts.port else ""
+        self.path = parts.path
+        self.stream_port = stream_port
+        self.ip = None
+        self.resolved_at = 0.0
+        self._resolve()
         self.timeout = timeout
         self.resp = None
         self.buf = b""
         self._open_stream()
+
+    def _resolve(self) -> None:
+        """Look the camera's name up once, IPv4 only, and use the address from then on.
+
+        The board is normally named, as rover-cam.local (mDNS). Handing that name to
+        requests on every /snap is slow on Windows: requests asks for IPv6 as well, the
+        board has no IPv6 address, and the first lookup was measured taking 7.25 s while
+        Windows waited for an AAAA answer that never comes. The answer is then cached for
+        only a couple of minutes, so the stall comes back - measured as 7-8 fps by name
+        against 15 fps by IP. gethostbyname asks for IPv4 alone. An IP literal passes
+        straight through, and a name that will not resolve is kept as it is, so requests
+        reports the failure in its own words.
+        """
+        self.resolved_at = time.monotonic()
+        try:
+            ip = socket.gethostbyname(self.host)
+        except OSError:
+            ip = self.host
+        if ip != self.ip and ip != self.host:
+            print("camera : %s is %s" % (self.host, ip))
+        self.ip = ip
+        self.stream_url = "%s://%s:%d/stream" % (self.scheme, ip, self.stream_port)
+        self.snap_url = "%s://%s%s%s/snap" % (self.scheme, ip, self.port_part, self.path)
 
     def _open_stream(self) -> None:
         try:
@@ -316,6 +352,10 @@ class StreamSource:
             r.raise_for_status()
             return cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_COLOR)
         except Exception:  # noqa: BLE001
+            # The board may have come back on a new DHCP lease: look its name up again,
+            # at most every RERESOLVE_SEC, so it is found without restarting the detector.
+            if time.monotonic() - self.resolved_at >= self.RERESOLVE_SEC:
+                self._resolve()
             return None
 
     def close(self):
@@ -743,7 +783,7 @@ def letterbox(frame, size: tuple[int, int] | None):
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--url", help="board base URL, e.g. http://192.168.1.39")
+    p.add_argument("--url", help="board base URL, e.g. http://rover-cam.local")
     p.add_argument("--stream-port", type=int, default=81)
     p.add_argument("--source", help="a folder of stills instead of the board")
     p.add_argument("--model", help="path to the .tflite (default: newest in vision/model)")

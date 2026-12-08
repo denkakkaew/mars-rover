@@ -192,8 +192,9 @@ controller and must never share a build with it.
   `/control` on **:80**. **The only camera env that needs `secrets.h`.** Two servers on two
   ports is not cosmetic: an MJPEG handler never returns, so a single-threaded server with a
   stream open starves every control endpoint — that was measured here, and `/lock` timed
-  out. Its `joinWiFi()` is also the **bounded** join that `main.cpp` still lacks (defect
-  F7), and is the shape to copy when step 1.2 fixes it.
+  out. Its `joinWiFi()` is a **bounded** join, like `main.cpp`'s since F7 was fixed. It
+  announces itself by mDNS as **`rover-cam.local`** (since 2026-12-08), so the detector
+  and `run-all.bat` reach it by name whatever DHCP address it holds.
 
 - `[env:xiaodetect]` → [src/xiao_detect.cpp](firmware/src/xiao_detect.cpp): the trained
   FOMO detector running **on** the XIAO — ⏸ **built, parked 2026-09-26**, because inference
@@ -247,9 +248,27 @@ This departed from step 2.0's original design (detection on the board, a colour 
 `tag` frame). **Accepted 2026-09-26** with the other three drifts — the XIAO for the
 ESP32-CAM, a bought board, a CNN for colour thresholds — when the user closed the review.
 
-**Known defect F7**: `main.cpp`'s Wi-Fi join is an unbounded `while` loop — a wrong password or
-an absent AP hangs the board in `setup()` forever, so the WebSocket server never starts and the
-console cannot tell it from dead silicon. See IMPLEMENTATION_PLAN.md step 1.2.
+**Defect F7 is fixed** (2026-09-14): `main.cpp` joins Wi-Fi without blocking and retries in the
+background, so a wrong password or an absent AP no longer hangs the board in `setup()`.
+
+**Both boards are found by name, not address (2026-12-08).** The rover announces itself by
+mDNS as **`rover.local`** (fw 0.3.1, `ROVER_HOSTNAME` in `config.h`) and takes a DHCP address
+(fw 0.3.2 — `ROVER_STATIC_IP` is now empty; it was 192.168.1.50). The camera is
+**`rover-cam.local`**. The console's committed `rover_url` is `ws://rover.local:81/` and
+`run-all.bat`'s `CAMERA_URL` is `http://rover-cam.local`; `ROVER_URL` / `CAMERA_URL` still
+override them. Godot caches a resolved hostname for the life of the process, so
+`rover_link.gd` calls `IP.clear_cache()` before every reconnect, or a rover that came back on
+a new lease would be dialled at its old one. Windows resolves `.local` itself, but not on a
+network profile set to **Public**; set the Wi-Fi network to **Private**. **Windows itself
+also holds a `.local` answer for about two minutes**, invisible to `ipconfig /displaydns`:
+when the rover first moved .50 → .46 (2026-12-08), `ping rover.local` still said .50 while
+the rover was answering mDNS queries with .46. The console's 2 s retry rides it out; a
+"rover.local is at an address nothing answers on" is that, not a firmware fault. **Never
+hand a `.local` name to `requests` per frame**: it asks for IPv6 too, the boards have none,
+and Windows took **7.25 s** to give up on the AAAA answer, again each time the cache lapsed
+(measured: 7–8 fps by name against 15 by IP). `detect_stream.py`'s `StreamSource` resolves
+the name once, IPv4 only (`socket.gethostbyname`), uses the address, and re-resolves only
+when `/snap` fails.
 
 The first build downloads the Xtensa toolchain and the pinned libraries. Copy
 `firmware/include/secrets.h.example` to `secrets.h` (gitignored) and fill in real Wi-Fi

@@ -68,20 +68,23 @@ python -m pip install -r vision/requirements.txt
 
 ## Capturing from the board — the path that matters
 
-The XIAO ESP32S3 Sense arrived 2026-09-18 and is at **192.168.1.39** running the step
-2.0b.2 firmware (`-e xiaostream`). Shoot the real corpus through it, not through the
+The XIAO ESP32S3 Sense arrived 2026-09-18 and runs the step 2.0b.2 firmware
+(`-e xiaostream`). Since 2026-12-08 it announces itself by mDNS as **`rover-cam.local`**,
+so the commands here use that name and work whatever address the router gave it (it was
+192.168.1.39 for months, then 192.168.1.45). If a network blocks `.local` names, use the
+IP the serial monitor prints instead. Shoot the real corpus through it, not through the
 laptop webcam: a model trained on webcam frames and deployed to the OV2640 faces a
 **domain gap** — different sensor, lens, colour response and field of view — and that gap
 costs accuracy for no visible reason.
 
 Live view in a browser, to aim and focus:
 
-    http://192.168.1.39/           status page with the stream embedded
-    http://192.168.1.39:81/stream  the raw MJPEG, if you want it full-window
+    http://rover-cam.local/           status page with the stream embedded
+    http://rover-cam.local:81/stream  the raw MJPEG, if you want it full-window
 
 **Lock the sensor before shooting anything you intend to train on.** Fill the frame with a
 neutral grey or white card under the light you will shoot in, then hit
-`http://192.168.1.39/lock`. Left on auto, the OV2640 re-balances every time the scene
+`http://rover-cam.local/lock`. Left on auto, the OV2640 re-balances every time the scene
 changes, so a green rock filling the frame drags the whole image magenta and the next shot
 of the same rock is a different colour. `/status` reports `awb/aec/agc` so you can confirm
 it took rather than trusting that the request returned.
@@ -89,7 +92,7 @@ it took rather than trusting that the request returned.
 Bulk capture into a folder, headless, for annotation afterwards:
 
 ```powershell
-python vision/capture.py --url http://192.168.1.39 --raw --lock --shots 100 --interval 0.5 `
+python vision/capture.py --url http://rover-cam.local --raw --lock --shots 100 --interval 0.5 `
     --session "desk lamp, blinds shut"
 ```
 
@@ -102,7 +105,7 @@ rock or the camera between shots.
 Interactive instead, with a window and the keyboard:
 
 ```powershell
-python vision/capture.py --url http://192.168.1.39 --raw --lock
+python vision/capture.py --url http://rover-cam.local --raw --lock
 ```
 
 `SPACE` saves, `B` toggles burst, `L` re-locks, `Q` quits.
@@ -231,7 +234,7 @@ It also fits the architecture rather than fighting it: the console is a PC and a
 the tag → element lookup, precisely so the arena can be re-dressed without reflashing.
 
 ```powershell
-python vision/detect_stream.py --url http://192.168.1.39
+python vision/detect_stream.py --url http://rover-cam.local
 ```
 
 The on-board detector exists — `firmware/src/xiao_detect.cpp`, `[env:xiaodetect]` — and is

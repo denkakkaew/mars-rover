@@ -464,11 +464,11 @@ void beginWifi(uint32_t now) {
   // re-measuring latency: R1 is the risk this project is most exposed to.
   WiFi.setSleep(false);
 
-  // A fixed address, so the console can be pointed at the rover without first reading a
-  // DHCP lease off the serial monitor — which does not exist once the rover is
-  // free-running on battery (config.h, ROVER_STATIC_IP). An empty ROVER_STATIC_IP, or a
-  // router that refuses the address, falls back to DHCP; the log line on association
-  // reports the address actually in force either way.
+  // Optional fixed address (config.h, ROVER_STATIC_IP), empty by default since 0.3.2: the
+  // console finds the rover as rover.local (startMdns() below), so DHCP is fine. A set
+  // address is for a network that blocks mDNS. An empty ROVER_STATIC_IP, or a router that
+  // refuses the address, means DHCP; the log line on association reports the address
+  // actually in force either way.
   if (ROVER_STATIC_IP[0] != 0) {
     IPAddress ip, gateway, subnet;
     if (ip.fromString(ROVER_STATIC_IP) && gateway.fromString(ROVER_GATEWAY_IP) &&

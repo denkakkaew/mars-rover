@@ -2,7 +2,12 @@
 rem Launch the operator station: the vision detector, minimised, then the console.
 rem
 rem   run-all.bat                          camera at %CAMERA_URL%, or the default below
-rem   run-all.bat http://192.168.1.39      camera board's base URL (xiaostream)
+rem   run-all.bat http://192.168.1.45      camera board's base URL (xiaostream), by IP
+rem
+rem The default finds the camera by name, http://rover-cam.local (mDNS, firmware/src/
+rem xiao_stream.cpp), whatever address the router gave it. Pass an IP only if this
+rem network blocks .local names - on Windows, set the network to Private, not Public.
+rem The console finds the rover the same way, as ws://rover.local:81/.
 rem
 rem The detector posts to the console's detection API on 127.0.0.1:8765; it does not mind
 rem starting first, and the console shows DETECTOR OFFLINE until its snapshots arrive.
@@ -18,7 +23,7 @@ rem vision\detect_stream.py by hand without --no-window.
 setlocal
 
 if not "%~1"=="" set "CAMERA_URL=%~1"
-if not defined CAMERA_URL set "CAMERA_URL=http://192.168.1.39"
+if not defined CAMERA_URL set "CAMERA_URL=http://rover-cam.local"
 
 where python >nul 2>nul
 if errorlevel 1 (
