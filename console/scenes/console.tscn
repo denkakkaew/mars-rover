@@ -94,6 +94,10 @@ text = "PAN/TILT ----"
 layout_mode = 2
 text = "DETECTOR ----"
 
+[node name="ControlBoxChip" type="Label" parent="Margin/Layout/Readiness/Row"]
+layout_mode = 2
+text = "CONTROL BOX ----"
+
 [node name="Spacer" type="Control" parent="Margin/Layout/Readiness/Row"]
 layout_mode = 2
 size_flags_horizontal = 3

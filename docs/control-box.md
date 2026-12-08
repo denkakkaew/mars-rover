@@ -6,8 +6,10 @@ USB cable.
 
 **Status: step CB.1 passed on the bench, 2026-11-15.** The box is on **COM7**; all four
 axes rest near mid-travel and sweep -1 … +1 the right way round, **with no `--invert-*`
-or `--swap-sticks` flags**. The console does not listen to the box yet (that is step
-CB.2).
+or `--swap-sticks` flags**.
+
+**Step CB.2 — the console listens to the box — is built and tested against the
+simulator, 2026-11-15** (§5). Not yet driven on the car (CB.3).
 
 The bring-up found one fault, now fixed: the throttle axis rested at about 890 instead
 of 512, a poor connection on the drive stick's throttle pot. The bridge refused to
@@ -33,7 +35,7 @@ reads the port and hands the stick positions to the console.
 |---|---|---|
 | Nano sketch | [firmware/src/control_box.cpp](../firmware/src/control_box.cpp) | read 4 axes, print raw values |
 | Bridge | [tools/control_box.py](../tools/control_box.py) | find each stick's rest position, dead zone, scale to -1 … 1, send to the console |
-| Console listener | `console/scripts/control_box.gd` | **step CB.2, not written yet** |
+| Console listener | [console/scripts/control_box.gd](../console/scripts/control_box.gd) | receive the datagrams, report each stick and whether the box is live (§5) |
 
 The Nano is deliberately dumb: every decision is in the bridge, so changing the dead
 zone or reversing an axis never needs a reflash.
@@ -97,8 +99,8 @@ shape, so a line cut short by a cable knock is never half-read as a command.
 
 `drive` is (steer, throttle) and `head` is (pan, tilt), each -1.0 … 1.0, x positive
 right and y positive up — the same axes as the on-screen sticks. When the box is
-unplugged or the bridge stops, the datagrams stop; the console is to treat that silence
-as both sticks released (CB.2).
+unplugged or the bridge stops, the datagrams stop, and the console treats that silence
+as both sticks released (§5).
 
 ## 4. Bring-up (the CB.1 gate)
 
@@ -141,3 +143,44 @@ values, for testing the console side without the box.
 
 Close the PlatformIO serial monitor before starting the bridge: only one program can
 hold the COM port.
+
+## 5. In the console (step CB.2)
+
+[console/scripts/control_box.gd](../console/scripts/control_box.gd) listens for the
+bridge's datagrams; [console.gd](../console/scripts/console.gd) turns them into input.
+
+To use the box, start the console as usual, then the bridge in a second terminal:
+
+```powershell
+python tools/control_box.py --port COM7
+```
+
+The order does not matter: the bridge keeps sending whether or not the console is
+listening. The **CONTROL BOX** chip in the subsystems row reads LIVE while datagrams
+arrive and OFF otherwise (grey, not amber: the box is optional).
+
+How the console treats the box:
+
+- **It sums with everything else.** The box's sticks sit beside the touch sticks and the
+  keys, under their own entry, so a box stick plus an arrow key adds up exactly like two
+  keys. Both on-screen knobs mirror the box's command in green.
+- **Drive** is the same as the on-screen stick: up/down is throttle, shaped by the speed
+  mode; left/right is steering. Centre is a release. The command repeat, the 20/s rate
+  limit and the STALE pause apply unchanged.
+- **Camera** is a rate, as on screen: the head turns at up to 40 °/s while held over and
+  stays where it is let go.
+- **Silence is a release.** No valid datagram for 300 ms (bridge closed, cable pulled,
+  Nano hung) releases both sticks and turns the chip OFF.
+- **Must return to centre to drive again** after the console's STOP, after the rover link
+  drops, connects or mismatches, and when the box first appears. A stick held over
+  through any of those is ignored until it has been centred, so a reconnect can never
+  resume a throttle.
+- **It keeps working when the console window loses focus**, unlike the keyboard: the
+  keyboard's releases never reach an unfocused window, but the box's always arrive, and
+  the detector's full-screen window is often in front while driving. Closing the console
+  still lets go of everything.
+- STOP and centring the camera stay on the screen and keyboard (SPACE and C).
+
+Datagrams are strict: wrong version, missing fields, values outside -1 … 1 or an old
+sequence number are dropped, never half-used. The listener binds to `127.0.0.1:8766`;
+`CONTROL_BOX_PORT` and `CONTROL_BOX_BIND` override it (match `--udp-port` on the bridge).

@@ -104,7 +104,13 @@ Driving is still the primary line of work.
   A0/A1, camera on A2/A3; the sticks' push switches are not used), an input device for the *console* that never
   talks to the rover. Nano → USB serial → [tools/control_box.py](tools/control_box.py) →
   UDP `127.0.0.1:8766` → console. **Step CB.1 passed on the bench 2026-11-15** (COM7, no
-  invert or swap flags needed); **the console does not listen yet (CB.2).** `[env:controlbox]` is `atmelavr`, a
+  invert or swap flags needed). **CB.2, the console side
+  ([console/scripts/control_box.gd](console/scripts/control_box.gd)), is built and
+  simulator-tested; not yet driven on the car (CB.3).** Its sticks sum into `_held` /
+  `_head_held` under `BOX`; 300 ms of silence is a release; after STOP or a link
+  drop / connect / mismatch it must return to centre before it drives again
+  (`_box_latched`); and unlike the keyboard it keeps driving when the window loses
+  focus. `[env:controlbox]` is `atmelavr`, a
   different architecture from every other env, and `control_box.cpp` is excluded from
   `[env:esp32dev]` like the bench sketches. `python tools/test_control_box.py` is its
   host check
@@ -518,7 +524,9 @@ file, otherwise it lands in the Godot user data folder and the path is printed a
   `ROVER_URL` (point at the simulator), `RTT_LOG` (latency CSV path), `CONSOLE_SHOT` /
   `CONSOLE_SHOT_DELAY` (capture a PNG after N seconds and exit), `COMPOSITION_TABLE`
   (alternative label→composition file), `DETECTION_API_PORT` / `DETECTION_API_BIND` (where
-  the detector's API listens; default `127.0.0.1:8765`).
+  the detector's API listens; default `127.0.0.1:8765`), `CONTROL_BOX_PORT` /
+  `CONTROL_BOX_BIND` (where the joystick box's UDP listener binds; default
+  `127.0.0.1:8766`).
 - [console/scripts/detection_api.gd](console/scripts/detection_api.gd) is the console's
   one inbound API, fed by [vision/detect_stream.py](vision/detect_stream.py), which only
   reports detections at or above `--min-confidence` (0.70). Two verbs:

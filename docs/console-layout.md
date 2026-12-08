@@ -98,6 +98,10 @@ the disc is stretched onto the square so a corner gives full throttle *and* full
   far the stick is pushed, and holds where it is let go. A small push is a fine aim.
 - The keyboard still works and sums with the sticks; a held key is mirrored on the knob in
   green, so it gets the same on-screen confirmation a thumb does.
+- **The physical joystick box** (step CB.2, [control-box.md](control-box.md) §5) sums the
+  same way and is mirrored the same way. Its CONTROL BOX chip sits after DETECTOR in the
+  subsystems row. Unlike the keyboard it keeps driving when the window loses focus, and
+  after STOP or a link loss it must return to centre before it drives again.
 
 **The analysis panel is mostly a display**: its one control is the ANALYSE button, sized
 like the others (100 px tall) and covered by the startup touch audit. It held the arm controls until proposal

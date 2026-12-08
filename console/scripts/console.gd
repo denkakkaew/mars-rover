@@ -93,6 +93,7 @@ enum Display { DISCONNECTED, CONNECTING, LINKED, SAFE_MODE, STALE, INCOMPATIBLE 
 	"mast": $Margin/Layout/Readiness/Row/MastChip,
 }
 @onready var _detector_chip: Label = $Margin/Layout/Readiness/Row/DetectorChip
+@onready var _box_chip: Label = $Margin/Layout/Readiness/Row/ControlBoxChip
 
 ## What each chip is called on screen, where that differs from its `caps` token. The
 ## `mast` capability is the camera pan/tilt head now that the mast itself is fixed.
@@ -228,6 +229,19 @@ var _rtt_log := RttLog.new()
 ## The host-side detector reports rocks here rather than over the rover link (step 2.0e).
 const DetectionApi := preload("res://scripts/detection_api.gd")
 var _detection_api := DetectionApi.new()
+
+## The physical joystick box (step CB.2, docs/control-box.md). Its sticks sit in `_held`
+## and `_head_held` under BOX, beside the touch stick and the keys, and sum with them.
+const ControlBox := preload("res://scripts/control_box.gd")
+var _control_box := ControlBox.new()
+const BOX := "Box"
+## Where the box's drive stick is now, (steer, throttle), whether or not it is driving.
+var _box_drive := Vector2.ZERO
+## True when the box's drive stick must come back to centre before it drives again: after
+## STOP, after the link drops, connects or mismatches, and when the box first appears.
+## Without it a stick held over through any of those would resume the throttle the moment
+## the console allowed driving — and a reconnect must never resume a throttle.
+var _box_latched := false
 var _last_telemetry: Dictionary = {}
 
 ## Held rather than written straight to the label: the handshake lands before the first
@@ -248,6 +262,10 @@ func _ready() -> void:
 	_detection_api.view_handler = _analysis_panel.on_view
 	_analysis_panel.detector_state_changed.connect(_on_detector_state_changed)
 	add_child(_detection_api)
+	_control_box.drive_changed.connect(_on_box_drive)
+	_control_box.head_changed.connect(_on_box_head)
+	_control_box.online_changed.connect(_on_box_online)
+	add_child(_control_box)
 	_schedule_touch_audit()
 
 	# Debug affordance, like ROVER_URL and RTT_LOG: CONSOLE_SHOT=<path> captures the
@@ -307,6 +325,8 @@ func _on_drive_stick_released() -> void:
 func _on_stop_pressed() -> void:
 	_drive_stick.release()
 	_held.clear()
+	# The box stick cannot be "released" from here, so it is made to come back to centre.
+	_box_latched = _box_drive != Vector2.ZERO
 	_link.send_stop()
 	_refresh_steering_label()
 	_highlight_held()
@@ -405,6 +425,50 @@ func _keyboard_sum(held: Dictionary, drive: bool) -> Vector2:
 		var vector: Vector2 = held[name]
 		total += Vector2(vector.y, vector.x) if drive else vector
 	return total
+
+
+# --- Control box (step CB.2) --------------------------------------------------------
+
+## The box's drive stick, (steer, throttle). It joins `_held` under BOX like the touch
+## stick does, and goes through the same _apply_pad — so the repeat, the rate limit, the
+## speed mode and the STALE pause all apply to it unchanged.
+func _on_box_drive(value: Vector2) -> void:
+	_box_drive = value
+	if value == Vector2.ZERO:
+		_box_latched = false
+	var paused := _display == Display.STALE
+	if _box_latched or value == Vector2.ZERO or not (_pad_enabled() or paused):
+		_held.erase(BOX)
+		# Link down, connecting or mismatched: a deflection now must not carry over.
+		if not (_pad_enabled() or paused):
+			_box_latched = value != Vector2.ZERO
+	else:
+		_held[BOX] = Vector2(value.y * DRIVE_SPEED, value.x * STEER_DEMAND)
+	_apply_pad()
+
+
+## The box's camera stick, a rate like the touch one: the head keeps turning while it is
+## held over and stays where it is let go.
+func _on_box_head(value: Vector2) -> void:
+	var was_held := _head_held.has(BOX)
+	if value == Vector2.ZERO or not _head_enabled():
+		_head_held.erase(BOX)
+		if was_held and _head_enabled():
+			_send_head()  # the final angle, as for a stick release
+	else:
+		_head_held[BOX] = value
+		if not was_held:
+			_send_head()  # respond on the push, not a tick later
+	_highlight_head()
+
+
+## A box appearing mid-session with its stick already over must not drive: it has to
+## show centre first. The control box always reports the stick on coming online, so a
+## stick at rest clears this straight away.
+func _on_box_online(online: bool) -> void:
+	if online:
+		_box_latched = true
+	_refresh_chips()
 
 
 # --- Camera pan/tilt ------------------------------------------------------------------
@@ -623,11 +687,22 @@ func _notification(what: int) -> void:
 			# delivered, exactly like a held key.
 			_drive_stick.release()
 			_head_stick.release()
+			# The box is the exception, on focus loss only: its releases arrive over UDP
+			# whether or not the window has focus, so the reason for letting go does not
+			# apply — and the operator often has the detector's full-screen window in
+			# front while driving. Closing the console still lets go of everything.
+			var keep_box := what == NOTIFICATION_APPLICATION_FOCUS_OUT
+			var box_drive: Variant = _held.get(BOX) if keep_box else null
+			var box_head: Variant = _head_held.get(BOX) if keep_box else null
 			_held.clear()
-			_link.release_drive()
 			# No command needed for the head — it holds where it is — but a held pan must
 			# not carry on winding the angle while the window is away.
 			_head_held.clear()
+			if box_drive != null:
+				_held[BOX] = box_drive
+			if box_head != null:
+				_head_held[BOX] = box_head
+			_apply_pad()
 
 
 func _capture_and_quit(path: String) -> void:
@@ -881,6 +956,15 @@ func _refresh_chips() -> void:
 		_detector_chip.text = "DETECTOR OFFLINE"
 		_detector_chip.modulate = COLOR_WARN
 
+	# Grey rather than amber when absent: the box is optional, and the screen drives the
+	# rover without it.
+	if _control_box.is_online():
+		_box_chip.text = "CONTROL BOX LIVE"
+		_box_chip.modulate = COLOR_READY
+	else:
+		_box_chip.text = "CONTROL BOX OFF"
+		_box_chip.modulate = COLOR_IDLE
+
 
 ## The drive pad is live only when the link genuinely is. Safe mode still allows driving
 ## — a fresh command is precisely what re-arms the rover (docs/protocol.md 4.2) — but a
@@ -919,11 +1003,19 @@ func _refresh_drive_pad() -> void:
 		# The release also cancels a nudge in flight. Keys and buttons are let go even
 		# when only paused: their releases are not delivered while the pad is disabled.
 		var stick: Variant = _held.get(STICK)
+		var box: Variant = _held.get(BOX)
 		_held.clear()
 		if paused and stick != null and _drive_stick.is_active():
 			_held[STICK] = stick
+		# The box stick is kept through a pause the same way; on any other loss it must
+		# come back to centre before it drives again.
+		if paused and box != null:
+			_held[BOX] = box
+		elif not paused:
+			_box_latched = _box_drive != Vector2.ZERO
 		_link.release_drive()
-	elif not _pad_was_enabled and _held.has(STICK) and _drive_stick.is_active():
+	elif not _pad_was_enabled and (
+			(_held.has(STICK) and _drive_stick.is_active()) or _held.has(BOX)):
 		# Back from a pause with the thumb still down: drive from where the stick is now.
 		_apply_pad()
 	_pad_was_enabled = enabled

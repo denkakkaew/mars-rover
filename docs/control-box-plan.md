@@ -9,7 +9,7 @@ file is the plan and its status.
 | Step | What | Status |
 |---|---|---|
 | CB.1 | Box hardware proven on the bench | **Passed 2026-11-15.** COM7, no flags needed. |
-| CB.2 | Console listens to the box, tested against the simulator | Not started |
+| CB.2 | Console listens to the box, tested against the simulator | **Built 2026-11-15; automated simulator run passed. Waiting on your check with the real box (the gate below).** |
 | CB.3 | On the car | Not started |
 
 One step at a time: each stops at its gate and the next does not start without a
@@ -130,15 +130,24 @@ On the hardware, 2026-11-15:
 
 ## Step CB.2 — console integration, against the simulator
 
-- `console/scripts/control_box.gd` — UDP listener (`UDPServer` / `PacketPeerUDP`),
-  strict parsing, sequence check, 300 ms timeout. Signals: `drive(Vector2)`,
-  `head(Vector2)`, `online_changed`.
+Delivered:
+
+- `console/scripts/control_box.gd` — UDP listener (`PacketPeerUDP`),
+  strict parsing, sequence check, 300 ms timeout. Signals: `drive_changed`,
+  `head_changed`, `online_changed`.
 - `console/scripts/console.gd` — create it beside `_detection_api`; handlers write the
   `BOX` entries; the re-centre latch in `_on_stop_pressed()` and `_refresh_drive_pad()`;
   focus-out keeps `BOX`; a CONTROL BOX chip next to DETECTOR in `_refresh_chips()`.
 - `console/scenes/console.tscn` — the chip node.
 - `docs/console-layout.md`, `docs/control-box.md`, `CLAUDE.md` — record the box, the env
   var and the rules.
+
+Checked 2026-11-15 by a scripted run (fake rover with every command recorded, console
+headless, synthetic datagrams), 11/11: at rest nothing moves; the box drives and
+steers; centring sends a release; 300 ms of silence releases (measured 0.28 s); a
+bridge restart and a link drop with the stick held both stay still until it is
+centred; the camera pans and stops. The headless smoke run is clean. **Not covered by
+it, so in the gate below:** STOP with the box held, focus loss, and the real box.
 
 **Gate:** with `python tools/fake_rover.py --view`, the console on
 `ROVER_URL=ws://127.0.0.1:81/`, and the bridge running (`--demo`, then the real box):
