@@ -534,7 +534,8 @@ mismatch in §5.2 is still real, and still gets fixed by the discipline in §2.3
 ### 6.6 Still to do
 
 - Fold the detector into the console, so the operator sees one screen rather than a Python
-  window beside it.
+  window beside it. **In progress** — [docs/single-screen-plan.md](../docs/single-screen-plan.md);
+  `--serve 8767 --no-window` is built (SV.1), the console's video panel is next.
 - Decide how the result reaches the console's analysis panel. With detection host-side the
   rover never sends a `tag` frame, which is a **departure from step 2.0's recorded design**
   ("detection runs on the detection board") and belongs in that step's amendment review.

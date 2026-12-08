@@ -69,6 +69,17 @@ old native-size window.
 
 Keys in the window: q or Esc quits, s saves the current frame with its overlay (at the
 camera's resolution, not the screen's), space pauses, f toggles full screen.
+
+ONE SCREEN: THE CONSOLE CAN SHOW THE VIDEO INSTEAD. --serve PORT re-serves the annotated
+frames as MJPEG on http://127.0.0.1:PORT/stream (and one frame at /snap), for the console's
+video panel (console/scripts/video_feed.gd). Those frames carry the boxes and their
+"OBJECT NN%" captions only: the banner and the fps footer are the console's to draw, next
+to the rest of its status. They are encoded at the camera's resolution, and only while
+someone is watching. The server listens on loopback only -- it is the operator PC talking
+to itself, and the rover's control link is nowhere in the path. --no-window drops the
+OpenCV window, so the console is the only thing on screen; Ctrl+C quits.
+
+    python vision/detect_stream.py --url http://192.168.1.39 --no-window --serve 8767
 """
 
 from __future__ import annotations
@@ -81,6 +92,7 @@ import threading
 import time
 import urllib.request
 from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import cv2
@@ -100,6 +112,10 @@ BACKGROUND_CHANNEL = 0
 WINDOW = "rock detection"
 
 DEFAULT_CONSOLE = "http://127.0.0.1:8765"
+
+# Stills have no camera to pace them; without a window's waitKey they would replay as fast
+# as the CPU allows, which is a busy-loop rather than a test of anything.
+REPLAY_FPS = 15.0
 
 
 # --------------------------------------------------------------------------- model
@@ -305,7 +321,7 @@ class StreamSource:
 class FolderSource:
     """Stills from disk, so the pipeline can be checked with no board on the network."""
 
-    def __init__(self, path: Path, loop: bool = True):
+    def __init__(self, path: Path, loop: bool = True, fps: float = 0.0):
         self.files = sorted(f for f in Path(path).rglob("*")
                             if f.suffix.lower() in IMAGE_SUFFIXES)
         if not self.files:
@@ -313,8 +329,15 @@ class FolderSource:
         print("replaying %d frame(s) from %s" % (len(self.files), path))
         self.i = 0
         self.loop = loop
+        self.period = 1.0 / fps if fps > 0 else 0.0
+        self.next_at = 0.0
 
     def read(self):
+        if self.period:
+            wait = self.next_at - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self.next_at = max(self.next_at, time.monotonic() - self.period) + self.period
         if self.i >= len(self.files):
             if not self.loop:
                 return None
@@ -415,6 +438,122 @@ class ConsoleReporter:
                     self.warned = True
 
 
+class FrameServer:
+    """The annotated video as MJPEG on loopback, for the console's video panel.
+
+    One slot holds the newest JPEG. Each viewer waits on it and is sent whatever is newest
+    when it wakes, so a slow viewer skips frames rather than falling behind -- the console
+    must see the present, exactly as with /view. Nothing is encoded while nobody watches.
+    A detector that stops getting frames stops publishing, and the console sees the stream
+    go quiet: it is never sent a repeated frame that would look live.
+    """
+
+    BOUNDARY = "frame"
+
+    def __init__(self, port: int, quality: int = 80):
+        self.quality = quality
+        self.cond = threading.Condition()
+        self.jpeg: bytes | None = None
+        self.seq = 0
+        self.viewers = 0
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802 - the http.server naming
+                path = self.path.split("?", 1)[0]
+                if path == "/stream":
+                    server._serve_stream(self)
+                elif path == "/snap":
+                    server._serve_snap(self)
+                else:
+                    self.send_error(404, "try /stream or /snap")
+
+            def log_message(self, *args):  # one line per frame request is just noise
+                pass
+
+        try:
+            self.httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        except OSError as e:
+            sys.exit("cannot serve video on 127.0.0.1:%d (%s); is another detector "
+                     "already running?" % (port, e))
+        self.httpd.daemon_threads = True
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        print("video  : http://127.0.0.1:%d/stream" % port)
+
+    def publish(self, frame) -> None:
+        """Offer a frame to whoever is watching; free when nobody is."""
+        if self.viewers == 0:  # an unlocked read is fine: a miss costs one frame
+            return
+        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
+        if not ok:
+            return
+        with self.cond:
+            self.jpeg = buf.tobytes()
+            self.seq += 1
+            self.cond.notify_all()
+
+    def _next(self, after: int, timeout: float) -> tuple[int, bytes | None]:
+        """The first frame newer than `after`, or (after, None) on timeout."""
+        with self.cond:
+            if self.cond.wait_for(lambda: self.seq != after, timeout=timeout):
+                return self.seq, self.jpeg
+            return after, None
+
+    def _watching(self, delta: int) -> None:
+        with self.cond:
+            self.viewers += delta
+
+    def _serve_stream(self, h: BaseHTTPRequestHandler) -> None:
+        h.send_response(200)
+        h.send_header("Content-Type",
+                      "multipart/x-mixed-replace; boundary=%s" % self.BOUNDARY)
+        h.send_header("Cache-Control", "no-store")
+        h.send_header("Connection", "close")
+        h.end_headers()
+        self._watching(+1)
+        # Start from the current frame, not the cached one: a frame left over from before
+        # the camera went quiet must not open the stream looking live.
+        with self.cond:
+            seen = self.seq
+        try:
+            while True:
+                seen, jpg = self._next(seen, timeout=1.0)
+                if jpg is None:
+                    # Quiet source; the console's staleness check reports that. A bare
+                    # CRLF before the next boundary is legal MJPEG and is how a viewer
+                    # that has gone away gets noticed instead of holding a thread forever.
+                    h.wfile.write(b"\r\n")
+                    h.wfile.flush()
+                    continue
+                h.wfile.write(b"--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d"
+                              b"\r\n\r\n" % (self.BOUNDARY.encode(), len(jpg)))
+                h.wfile.write(jpg)
+                h.wfile.write(b"\r\n")
+                h.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # the viewer went away
+        finally:
+            self._watching(-1)
+
+    def _serve_snap(self, h: BaseHTTPRequestHandler) -> None:
+        self._watching(+1)
+        try:
+            with self.cond:
+                seen = self.seq
+            _, jpg = self._next(seen, timeout=2.0)
+        finally:
+            self._watching(-1)
+        if jpg is None:
+            h.send_error(503, "no frame in the last 2 s")
+            return
+        h.send_response(200)
+        h.send_header("Content-Type", "image/jpeg")
+        h.send_header("Content-Length", str(len(jpg)))
+        h.send_header("Cache-Control", "no-store")
+        h.end_headers()
+        h.wfile.write(jpg)
+
+
 # --------------------------------------------------------------------------- labels
 
 
@@ -475,6 +614,13 @@ def mirror_dets(dets: list[dict], width: int) -> list[dict]:
 
 
 def draw(frame, dets, fps, infer_ms, threshold):
+    """Boxes plus the banner and footer: the detector's own window."""
+    draw_boxes(frame, dets)
+    return draw_chrome(frame, dets, fps, infer_ms, threshold)
+
+
+def draw_boxes(frame, dets):
+    """The boxes and their captions only: what the console's video panel is sent."""
     # Generic on purpose: the detector knows what an object looks like, not what it is
     # made of. Naming the sample is the console's job, after the operator analyses it.
     for d in dets:
@@ -488,7 +634,11 @@ def draw(frame, dets, fps, infer_ms, threshold):
                     (0, 0, 0), 4, cv2.LINE_AA)
         cv2.putText(frame, caption, (d["x0"], y), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                     colour, 2, cv2.LINE_AA)
+    return frame
 
+
+def draw_chrome(frame, dets, fps, infer_ms, threshold):
+    """The banner and the fps footer, which the console draws for itself."""
     if dets:
         banner = "OBJECT DETECTED" if len(dets) == 1 else "%d OBJECTS DETECTED" % len(dets)
         colour = (0, 255, 0)
@@ -593,12 +743,23 @@ def main(argv=None) -> int:
                         "window so left is left; detection is unaffected either way)")
     p.add_argument("--windowed", action="store_true",
                    help="a native-size window instead of full screen (f toggles)")
+    p.add_argument("--serve", type=int, metavar="PORT",
+                   help="also serve the annotated video as MJPEG on "
+                        "http://127.0.0.1:PORT/stream, for the console (console uses 8767)")
+    p.add_argument("--jpeg-quality", type=int, default=80,
+                   help="JPEG quality of the served video, 1-100 (default 80)")
+    p.add_argument("--no-window", action="store_true",
+                   help="no OpenCV window: the console shows the video (use with "
+                        "--serve); Ctrl+C quits")
     p.add_argument("--bench", type=int, metavar="N",
                    help="time N frames with no window, print the numbers, exit")
     args = p.parse_args(argv)
 
     if not args.url and not args.source:
         p.error("one of --url or --source is required")
+    if args.no_window and not args.serve and not args.bench:
+        print("warning: --no-window without --serve; the video goes nowhere")
+    show_window = not args.no_window
 
     labels, elements = load_labels(args.labels)
     model_path = find_model(args.model)
@@ -608,10 +769,13 @@ def main(argv=None) -> int:
     for name in model.labels:
         print("         %-14s -> %s" % (name, elements.get(name) or "(no element set)"))
 
-    source = FolderSource(Path(args.source)) if args.source \
+    replay_fps = REPLAY_FPS if not show_window and not args.bench else 0.0
+    source = FolderSource(Path(args.source), fps=replay_fps) if args.source \
         else StreamSource(args.url, args.stream_port)
     reporter = None if args.no_console or args.bench \
         else ConsoleReporter(args.console, args.report_every, view_rate=args.view_rate)
+    server = FrameServer(args.serve, max(1, min(100, args.jpeg_quality))) \
+        if args.serve and not args.bench else None
 
     recent = deque(maxlen=30)
     infer_recent = deque(maxlen=30)
@@ -675,7 +839,12 @@ def main(argv=None) -> int:
             if not args.raw_view:
                 frame = cv2.flip(frame, 1)
                 dets = mirror_dets(dets, frame.shape[1])
-            draw(frame, dets, fps, float(np.mean(infer_recent)), args.min_confidence)
+            draw_boxes(frame, dets)
+            if server is not None:
+                server.publish(frame)  # before the chrome: the console draws its own
+            if not show_window:
+                continue
+            draw_chrome(frame, dets, fps, float(np.mean(infer_recent)), args.min_confidence)
             if not window_open:
                 canvas = open_window(fullscreen)
                 window_open = True

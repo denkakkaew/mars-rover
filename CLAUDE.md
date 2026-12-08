@@ -225,6 +225,13 @@ numbers from the 2026-09-26 run in it. [vision/autolabel.py](vision/autolabel.py
 nobody draws boxes: it contrasts each rock session against the empty-floor session and writes
 the boxes itself.
 
+**One screen, started 2026-12-03 ([docs/single-screen-plan.md](docs/single-screen-plan.md)).**
+`detect_stream.py --no-window --serve 8767` drops its OpenCV window and re-serves the
+annotated frames (boxes and `OBJECT NN%` only, no banner) as MJPEG on
+`127.0.0.1:8767/stream`, for a video panel inside the console. Loopback only — the rover's
+control link is not in the path. SV.1 (the detector side) is built; the console panel (SV.2)
+and the video-centre layout (SV.3) are not, so `run-all.bat` still opens the old window.
+
 This departed from step 2.0's original design (detection on the board, a colour code in a
 `tag` frame). **Accepted 2026-09-26** with the other three drifts — the XIAO for the
 ESP32-CAM, a bought board, a CNN for colour thresholds — when the user closed the review.
