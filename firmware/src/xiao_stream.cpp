@@ -6,7 +6,7 @@
 //
 //   python -m platformio run -e xiaostream -t upload -t monitor
 //
-// Endpoints, once it prints its IP:
+// Endpoints, once it prints its IP — or by name, as rover-cam.local (mDNS, see kHostname):
 //
 //   GET :80/         a small status page with a live view and links
 //   GET :81/stream   MJPEG — this is the "IP camera" view; open it in a browser
@@ -39,6 +39,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include <esp_camera.h>
 #include <esp_http_server.h>
 #include <esp_system.h>
@@ -83,6 +84,13 @@ constexpr int kStatusLed = 21;  // active LOW
 constexpr uint16_t kControlPort = 80;
 constexpr uint16_t kStreamPort = 81;
 
+// The board's name on the network: mDNS announces rover-cam.local once it is associated,
+// so the detector can pull http://rover-cam.local:81/stream whatever address the router
+// gave it. Also the DHCP hostname, so the router's client list shows it by name. The
+// rover controller is "rover" (config.h ROVER_HOSTNAME). Not read from config.h on
+// purpose: that file is the rover controller's, and this is a different board.
+constexpr char kHostname[] = "rover-cam";
+
 constexpr uint32_t kJoinTimeoutMs = 20000;
 constexpr uint32_t kRejoinIntervalMs = 30000;
 constexpr uint32_t kHeartbeatMs = 10000;
@@ -98,6 +106,7 @@ httpd_handle_t g_stream_httpd = nullptr;
 bool g_camera_ok = false;
 bool g_locked = false;
 bool g_servers_up = false;
+bool g_mdns_up = false;
 uint32_t g_last_beat = 0;
 uint32_t g_last_rejoin = 0;
 volatile uint32_t g_frames_served = 0;
@@ -171,6 +180,7 @@ bool startCamera() {
 /// actionable, while "no AP with that SSID" and "wrong password" are different problems.
 bool joinWiFi() {
   Serial.printf("wifi           : joining \"%s\" ...\n", WIFI_SSID);
+  WiFi.setHostname(kHostname);  // before mode(): 2.x applies it when STA starts
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // sleep adds tens of ms of jitter to every frame request
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -208,6 +218,23 @@ bool joinWiFi() {
   }
   Serial.println(F("                 Camera stays alive over USB; retrying in background."));
   return false;
+}
+
+/// Announce kHostname.local, plus the two HTTP services, so nobody needs the board's IP.
+/// Once only: the responder re-announces by itself when the link comes back, and a second
+/// MDNS.begin() on arduino-esp32 2.x fails because the component is already running.
+void startMdns() {
+  if (g_mdns_up) return;
+  if (!MDNS.begin(kHostname)) {
+    Serial.println(F("mdns           : FAILED to start - use the IP above instead"));
+    return;
+  }
+  MDNS.addService("http", "tcp", kControlPort);
+  MDNS.addService("rovercam", "tcp", kStreamPort);
+  MDNS.addServiceTxt("rovercam", "tcp", "path", "/stream");
+  g_mdns_up = true;
+  Serial.printf("mdns           : OK - http://%s.local/  and  http://%s.local:%u/stream\n",
+                kHostname, kHostname, kStreamPort);
 }
 
 // ----------------------------------------------------------------------- HTTP handlers
@@ -387,6 +414,7 @@ esp_err_t rootHandler(httpd_req_t *req) {
 }
 
 void startServers() {
+  startMdns();  // every call site has just confirmed the association
   if (g_servers_up) return;
 
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();

@@ -21,6 +21,7 @@
 #include <WebSocketsServer.h>
 #include <atomic>
 #include <WiFi.h>
+#include <ESPmDNS.h>
 
 #include "Drive.h"
 #include "PanTilt.h"
@@ -441,6 +442,9 @@ bool g_wifi_up = false;
 void beginWifi(uint32_t now) {
   g_wifi_attempt_ms = now;
 
+  // The DHCP hostname has to be set before the station interface starts (arduino-esp32
+  // 2.x applies it when WiFi.mode() brings STA up), so it precedes mode(), not begin().
+  WiFi.setHostname(ROVER_HOSTNAME);
   WiFi.mode(WIFI_STA);
 
   // Wi-Fi modem sleep off — measured at step 1.2, and the single largest latency win
@@ -481,15 +485,43 @@ void beginWifi(uint32_t now) {
   log_i("Joining %s", WIFI_SSID);
 }
 
+// ---- mDNS: the rover's name, so nobody has to know its address ------------------------
+//
+// Announces ROVER_HOSTNAME.local and a _rover._tcp service on the control port, so the
+// console can connect to ws://rover.local:81/ whatever address the rover holds. Started
+// once, on the first association: the responder follows the interface by itself after
+// that, re-announcing when the link comes back, and a second MDNS.begin() on 2.x fails
+// because the component is already initialised.
+//
+// Discovery only — nothing here touches the failsafe. A console that finds the rover by
+// name still has to complete the `hello` handshake before anything can arm.
+bool g_mdns_up = false;
+
+void startMdns() {
+  if (g_mdns_up) return;
+  if (!MDNS.begin(ROVER_HOSTNAME)) {
+    log_e("mDNS failed to start — reach the rover by IP instead");
+    return;
+  }
+  MDNS.addService("rover", "tcp", CONTROL_WS_PORT);
+  MDNS.addServiceTxt("rover", "tcp", "proto", String(protocol::kVersion));
+  MDNS.addServiceTxt("rover", "tcp", "fw", FIRMWARE_VERSION);
+  g_mdns_up = true;
+}
+
 void serviceWifi(uint32_t now) {
   const bool up = (WiFi.status() == WL_CONNECTED);
 
   if (up != g_wifi_up) {
     g_wifi_up = up;
     if (up) {
+      startMdns();
       log_i("Rover online at ws://%s:%u/ (protocol v%d, fw %s)",
             WiFi.localIP().toString().c_str(), CONTROL_WS_PORT, protocol::kVersion,
             FIRMWARE_VERSION);
+      if (g_mdns_up) {
+        log_i("  also reachable as ws://%s.local:%u/", ROVER_HOSTNAME, CONTROL_WS_PORT);
+      }
     } else {
       // Nothing to do about the motors here: no commands are arriving, so the failsafe
       // has already cut them. This line exists so the reason is on the record.

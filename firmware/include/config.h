@@ -207,12 +207,20 @@ constexpr char ROVER_STATIC_IP[] = "192.168.1.50";
 constexpr char ROVER_GATEWAY_IP[] = "192.168.1.1";
 constexpr char ROVER_SUBNET_MASK[] = "255.255.255.0";
 
+// The rover's name on the network, announced by mDNS once it is associated, so the
+// console can reach it as ws://rover.local:81/ whatever address it holds — static or
+// DHCP, on this router or another. Also given to the router as the DHCP hostname, so the
+// rover is findable by name in the router's client list. The camera board announces
+// itself as "rover-cam" (src/xiao_stream.cpp). Lowercase letters, digits and '-' only.
+constexpr char ROVER_HOSTNAME[] = "rover";
+
 // Reported to the console in the `hello` reply, so a mission log can record which
 // build produced a run (docs/protocol.md 4.1).
 // 0.2.0: camera pan/tilt head actuated. 0.2.1: tilt direction reversed. 0.2.2: tilt down
 // to -60 deg. 0.2.3: both axes reversed after the servos were re-positioned.
 // 0.3.0: RC-car chassis — ESC + proportional steering servo, `steerprop`, 220k/22k divider.
-constexpr char FIRMWARE_VERSION[] = "0.3.0";
+// 0.3.1: announces itself by mDNS as rover.local (ROVER_HOSTNAME).
+constexpr char FIRMWARE_VERSION[] = "0.3.1";
 
 // Failsafe: if no drive command arrives within this window, the motors are cut.
 // A dropped Wi-Fi link must never leave the rover driving into the glass wall (risk R1).
