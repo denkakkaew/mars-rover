@@ -14,7 +14,7 @@ These go one step at a time. Each stops at its gate, and the next does not start
 
 ## Goal
 
-One screen. Today the console has no video at all, and the detector's picture lives in `vision/detect_stream.py`'s own full-screen OpenCV window, which sits on top of the console and fights it for focus. That fight is why `console.gd` keeps the control box driving when the console loses focus. The video moves *into* the console, as a large central panel.
+One screen. When this was written (2026-12-03) the console had no video at all, and the detector's picture lives in `vision/detect_stream.py`'s own full-screen OpenCV window, which sits on top of the console and fights it for focus. That fight is why `console.gd` keeps the control box driving when the console loses focus. The video moves *into* the console, as a large central panel.
 
 ## How it connects
 
@@ -108,6 +108,8 @@ The gate for SV.2 is folded into SV.3's, below.
 └──────────┴────────────────────────────────────────┴ CENTRE ──┘
  ≈340 px                                             ≈340 px
 ```
+
+*That drawing is the plan as first written. What was built differs: see "As built" below.*
 
 This layout assumes the control box is the main way to drive, so the on-screen sticks shrink. The nudge buttons become a 2×2 grid, because four across at about 340 px falls below the 83 px touch minimum. The touch audit must pass in a windowed 1920×1080 run.
 

@@ -677,8 +677,10 @@ func _notification(what: int) -> void:
 			_head_stick.release()
 			# The box is the exception, on focus loss only: its releases arrive over UDP
 			# whether or not the window has focus, so the reason for letting go does not
-			# apply — and the operator often has the detector's full-screen window in
-			# front while driving. Closing the console still lets go of everything.
+			# apply. It was written for the detector's full-screen window, which used to
+			# sit in front while driving; since SV.2 run-all.bat starts the detector with
+			# no window, but any other window taking focus is the same case. Closing the
+			# console still lets go of everything.
 			var keep_box := what == NOTIFICATION_APPLICATION_FOCUS_OUT
 			var box_drive: Variant = _held.get(BOX) if keep_box else null
 			var box_head: Variant = _head_held.get(BOX) if keep_box else null

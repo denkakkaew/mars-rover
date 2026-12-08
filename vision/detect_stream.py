@@ -80,6 +80,10 @@ to itself, and the rover's control link is nowhere in the path. --no-window drop
 OpenCV window, so the console is the only thing on screen; Ctrl+C quits.
 
     python vision/detect_stream.py --url http://192.168.1.39 --no-window --serve 8767
+
+run-all.bat starts the detector exactly like that, minimised. Only one detector can hold the
+port: a second one stops with "is another detector already running?" rather than silently
+sharing it (Windows would otherwise allow that, and hand the console a dead stream).
 """
 
 from __future__ import annotations

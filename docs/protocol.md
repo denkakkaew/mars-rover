@@ -197,7 +197,8 @@ Two consequences the console has to respect, both from
 
 - **There is no small heading correction.** The only correction available is a full-lock turn
   the other way, so driving straight is a series of taps rather than a held input. The S.13
-  nudge primitive matters more here, not less.
+  nudge primitive matters more here, not less. *(This is the 0.2.x three-position axle. Since
+  fw 0.3.0 steering is proportional, and since 2026-12-08 the console has no nudge buttons.)*
 - **Failing safe centres the steering** — see §6.1.
 
 ### 3.3 `stop` — explicit stop

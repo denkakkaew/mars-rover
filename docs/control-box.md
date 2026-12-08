@@ -176,9 +176,11 @@ How the console treats the box:
   through any of those is ignored until it has been centred, so a reconnect can never
   resume a throttle.
 - **It keeps working when the console window loses focus**, unlike the keyboard: the
-  keyboard's releases never reach an unfocused window, but the box's always arrive, and
-  the detector's full-screen window is often in front while driving. Closing the console
-  still lets go of everything.
+  keyboard's releases never reach an unfocused window, but the box's always arrive. This
+  was written when the detector's full-screen window was often in front while driving.
+  Since SV.2 (2026-12-08, [single-screen-plan.md](single-screen-plan.md)) `run-all.bat`
+  starts the detector with no window and the video is in the console, but the rule still
+  covers any other window taking focus. Closing the console still lets go of everything.
 - STOP and centring the camera stay on the screen and keyboard (SPACE and C).
 
 Datagrams are strict: wrong version, missing fields, values outside -1 … 1 or an old

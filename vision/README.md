@@ -252,6 +252,9 @@ is built. That belongs in step 2.0's amendment review with the other drifts list
 | [detect_stream.py](detect_stream.py) | pull the stream, run the model, put the element name on screen |
 | [TRAINING.md](TRAINING.md) | the whole procedure, with the 2026-09-26 run's real numbers |
 
-Not built: the console integration. The detector runs in its own window beside the console
-rather than inside it, and how the result reaches the analysis panel is the open question —
-see TRAINING.md §6.6.
+**The console shows the video** since 2026-12-08 ([docs/single-screen-plan.md](../docs/single-screen-plan.md)).
+`detect_stream.py --no-window --serve 8767` re-serves the annotated frames on loopback, the
+console's centre panel displays them, and `run-all.bat` starts the detector that way, with
+no window of its own. Results reach the analysis panel over the console's detection API
+(`POST /view`). Only one detector can serve the port: a second one stops with "is another
+detector already running?".

@@ -533,6 +533,12 @@ file, otherwise it lands in the Godot user data folder and the path is printed a
   (connect, reconnect, handshake, JSON framing, the drive repeat, RTT probing); UI scripts
   call its methods and read its state, and never touch the socket. It exposes `is_linked()`
   and friends rather than making callers reach into its `State` enum.
+- [console/scripts/video_feed.gd](console/scripts/video_feed.gd) owns the video transport the
+  same way (SV.2), and [video_panel.gd](console/scripts/video_panel.gd) only displays it.
+  **Every socket read and JPEG decode stays on its worker thread**: the drive repeat runs
+  from `rover_link.gd`'s `_process`, so a main-thread stall is a late repeat (R1). The main
+  thread only uploads the newest finished image. Measured: no change to the repeat gap or
+  RTT p95 with the video on (single-screen-plan.md).
 - The console assumes a **15.6" 1920×1080 touchscreen until step 0.4 picks one**, and audits
   every touch target against a 15 mm minimum at startup — see
   [docs/console-layout.md](docs/console-layout.md). The audit's millimetre figures are only

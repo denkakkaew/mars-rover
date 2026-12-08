@@ -83,6 +83,8 @@ Full diagram: [control-box.md §2](control-box.md#2-wiring).
 5. **The box works while the console window is not focused.** The focus rule exists
    because a held key's release never reaches an unfocused window; the box's releases
    always arrive, and the full-screen detector window is often in front while driving.
+   (Since SV.2 on 2026-12-08 the detector runs with no window and its video is inside the
+   console, but the rule stands for any other window taking focus.)
 6. **Loopback only**, UDP port 8766, overridable with `CONTROL_BOX_PORT`.
 7. **The bridge refuses a bad rest position.** At start-up it measures where the sticks
    rest and asks again if an axis is moving or far from mid-travel, so a held stick is
