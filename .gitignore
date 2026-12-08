@@ -28,3 +28,6 @@ plan/*
 vision/dataset/*
 vision/model/*
 vision/detections/*
+
+# Blender auto-backups (previous save), not sources
+*.blend1
