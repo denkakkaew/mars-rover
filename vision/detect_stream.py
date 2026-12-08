@@ -87,6 +87,7 @@ from __future__ import annotations
 import argparse
 import json
 import queue
+import socket
 import sys
 import threading
 import time
@@ -438,6 +439,26 @@ class ConsoleReporter:
                     self.warned = True
 
 
+class _ExclusiveServer(ThreadingHTTPServer):
+    """A server that refuses a port another process already holds.
+
+    http.server sets SO_REUSEADDR, and on Windows that lets a second server bind a port that
+    is already listening, with no error. Two detectors then share :8767, and the console can
+    be handed to the one with no camera: it connects and gets no frames, which reads as
+    VIDEO STALE with nothing wrong in sight (seen 2026-12-08, a run-all.bat detector left
+    running beside a new one). SO_EXCLUSIVEADDRUSE makes the second bind fail, so the
+    "already running" message below can actually appear. Elsewhere SO_REUSEADDR does not
+    allow a double bind and only saves waiting out TIME_WAIT after a restart, so it stays.
+    """
+
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class FrameServer:
     """The annotated video as MJPEG on loopback, for the console's video panel.
 
@@ -472,7 +493,7 @@ class FrameServer:
                 pass
 
         try:
-            self.httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            self.httpd = _ExclusiveServer(("127.0.0.1", port), Handler)
         except OSError as e:
             sys.exit("cannot serve video on 127.0.0.1:%d (%s); is another detector "
                      "already running?" % (port, e))
