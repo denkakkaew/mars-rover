@@ -70,6 +70,10 @@ SHADOW_DEPTH = 0.40  # darker than the backdrop by this fraction of it. Less is 
 CUT_MIN_FRAC = 0.002
 CUT_MAX_FRAC = 0.40
 
+# A rock is compact: its area over its convex hull's area. A paper crease, a strip of
+# shadow or the far edge of the sheet is not, and is dropped before anything is ranked.
+SOLIDITY_MIN = 0.80
+
 # --- pasting -----------------------------------------------------------------------------
 
 # Rock size in the finished frame, as a fraction of the frame's area. 2026-09-26 measured
@@ -142,29 +146,55 @@ def backdrop_estimate(img: np.ndarray, a: argparse.Namespace) -> np.ndarray:
     return cv2.resize(painted, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
+def roi_box(shape: tuple, roi: tuple | None) -> tuple[int, int, int, int]:
+    h, w = shape[:2]
+    if not roi:
+        return 0, 0, w, h
+    return (int(roi[0] * w), int(roi[1] * h), int(roi[2] * w), int(roi[3] * h))
+
+
 def cut_out(img: np.ndarray, a: argparse.Namespace) -> dict:
-    """The rock as an RGB crop plus a 0/1 mask, or a reason it could not be taken."""
+    """The rock as an RGB crop plus a 0/1 mask, or a reason it could not be taken.
+
+    With --roi only that part of the frame is searched, so the room past the end of the
+    sheet, and the sheet's own edges, never compete with the rock.
+    """
+    frame = float(img.shape[0] * img.shape[1])
+    rx0, ry0, rx1, ry1 = roi_box(img.shape, a.roi)
+    img = img[ry0:ry1, rx0:rx1]
     h, w = img.shape[:2]
-    fg = foreground(img, backdrop_estimate(img, a), a)
+    backdrop = backdrop_estimate(img, a)
+    fg = foreground(img, backdrop, a)
     fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
 
     n, labels, stats, _ = cv2.connectedComponentsWithStats(fg)
-    frame = float(h * w)
-    inner, edge = [], 0
+    inner, edge, loose = [], 0, 0
     for i in range(1, n):
         x, y, bw, bh, area = stats[i]
         if area < CUT_MIN_FRAC * frame:
             continue
-        # Anything touching the frame edge is either a cut-off rock or the room past the
-        # end of the sheet. Neither is a clean cut-out.
+        # Anything touching the edge is either a cut-off rock or the room past the end of
+        # the sheet. Neither is a clean cut-out.
         if x <= 1 or y <= 1 or x + bw >= w - 1 or y + bh >= h - 1:
             edge += 1
             continue
+        blob = (labels[y:y + bh, x:x + bw] == i).astype(np.uint8)
+        cnts, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        hull = cv2.contourArea(cv2.convexHull(np.vstack(cnts)))
+        if hull <= 0 or area / hull < SOLIDITY_MIN:
+            loose += 1
+            continue
         inner.append((int(area), i))
     if not inner:
-        why = ("only something at the frame edge stood out -- the rock is cut off, or the "
-               "sheet does not fill the view") if edge else "nothing stood out from the sheet"
+        if edge:
+            why = ("only something at the edge stood out -- the rock is cut off" +
+                   (", or --roi is too tight" if a.roi else
+                    ", or the sheet does not fill the view (try --roi)"))
+        elif loose:
+            why = "only thin or ragged shapes stood out -- a crease or a shadow, not a rock"
+        else:
+            why = "nothing stood out from the sheet"
         return {"ok": False, "reason": why}
     inner.sort(reverse=True)
     area, idx = inner[0]
@@ -189,9 +219,10 @@ def cut_out(img: np.ndarray, a: argparse.Namespace) -> dict:
     x, y, bw, bh = cv2.boundingRect(mask)
     if max(bw, bh) > 4 * max(1, min(bw, bh)):
         return {"ok": False, "reason": "very elongated for a rock"}
+    sheet = np.median(backdrop.reshape(-1, 3), axis=0)
     return {"ok": True, "rgb": img[y:y + bh, x:x + bw].copy(),
             "alpha": mask[y:y + bh, x:x + bw].astype(np.float32),
-            "area_frac": float(mask.sum()) / frame}
+            "area_frac": float(mask.sum()) / frame, "sheet": sheet}
 
 
 # --------------------------------------------------------------------------- pasting
@@ -200,9 +231,18 @@ def cut_out(img: np.ndarray, a: argparse.Namespace) -> dict:
 class Backgrounds:
     """Arena frames are used nearly whole; a large picture is cropped many ways."""
 
-    def __init__(self, frames: list[Path], images: list[Path], size: tuple[int, int]):
+    def __init__(self, frames: list[Path], images: list[Path], size: tuple[int, int],
+                 cast: np.ndarray, zoom: float = 2.0):
         self.items = [("frame", f) for f in frames] + [("image", f) for f in images]
         self.size = size
+        # A picture was not taken by the XIAO, so it lacks the board's colour cast, which
+        # every rock carries. Give it the cast, or "tinted object on an untinted scene"
+        # becomes the thing the model learns. Arena frames already have it.
+        self.cast = cast.astype(np.float32)
+        # A picture shows a whole landscape; the camera sees a patch of the print a few tens
+        # of centimetres across. Zoom 2 crops half the picture's width, which makes its
+        # pebbles twice as large next to a pasted rock.
+        self.zoom = zoom
         self._cache: dict[Path, np.ndarray] = {}
 
     def sample(self, rng: random.Random) -> np.ndarray:
@@ -216,7 +256,10 @@ class Backgrounds:
         W, H = self.size
         ih, iw = img.shape[:2]
         cw = min(iw, ih * W / H)
-        f = rng.uniform(0.8, 1.0) if kind == "frame" else rng.uniform(0.35, 1.0)
+        if kind == "frame":
+            f = rng.uniform(0.8, 1.0)
+        else:
+            f = min(1.0, rng.uniform(0.85, 1.15) / self.zoom)
         cw *= f
         ch = cw * H / W
         x0 = rng.uniform(0, iw - cw)
@@ -226,7 +269,10 @@ class Backgrounds:
                          if crop.shape[1] > W else cv2.INTER_LINEAR)
         if rng.random() < 0.5:
             out = out[:, ::-1]
-        return out.astype(np.float32)
+        out = out.astype(np.float32)
+        if kind == "image":
+            out *= self.cast
+        return out
 
 
 def transform(cut: dict, target_px: float, rng: random.Random,
@@ -398,6 +444,11 @@ def main(argv=None) -> int:
     p.add_argument("--bg-image", action="append", default=[], metavar="PATH",
                    help="a picture (or folder of them) to crop backgrounds from, e.g. the "
                         "wallpaper's source image. Smoke tests only")
+    p.add_argument("--bg-zoom", type=float, default=2.0, metavar="Z",
+                   help="how far --bg-image pictures are zoomed in: 2 shows half the "
+                        "picture's width, so its ground texture is twice as large next to "
+                        "the rocks (default 2.0). Arena frames are never zoomed: their "
+                        "scale is already the camera's")
     p.add_argument("--out", default="composite", metavar="SPLIT",
                    help="output split under dataset/labelled (default: composite)")
     p.add_argument("--per-frame", type=int, default=2, metavar="N",
@@ -424,6 +475,14 @@ def main(argv=None) -> int:
                    help="cut-out: darker than this fraction of the sheet is rock, lighter "
                         "is shadow (default %.2f). Lower it for a pale grey rock"
                         % SHADOW_DEPTH)
+    p.add_argument("--shadow-depth-for", action="append", default=[], metavar="LABEL=VALUE",
+                   help="--shadow-depth for one rock only; repeatable. A pale or "
+                        "sheet-coloured rock differs from the sheet only in brightness, "
+                        "and needs a lower value than the rest")
+    p.add_argument("--roi", metavar="X0,Y0,X1,Y1",
+                   help="search for the rock only inside this box, as fractions of the "
+                        "frame, e.g. 0.25,0.3,0.75,0.85. Use it when the sheet does not "
+                        "fill the view")
     p.add_argument("--erode", type=int, default=2, metavar="PX",
                    help="trim this many pixels off every cut edge (default 2)")
     p.add_argument("--feather", type=float, default=0.8, metavar="PX",
@@ -440,6 +499,21 @@ def main(argv=None) -> int:
                 "arena photos (TRAINING.md section 5). Pick another --out")
     if not 0 < a.area_min < a.area_max < 0.5:
         p.error("need 0 < --area-min < --area-max < 0.5")
+    if a.roi:
+        try:
+            a.roi = tuple(float(v) for v in a.roi.split(","))
+            assert len(a.roi) == 4 and 0 <= a.roi[0] < a.roi[2] <= 1 \
+                and 0 <= a.roi[1] < a.roi[3] <= 1
+        except (ValueError, AssertionError):
+            p.error("--roi wants X0,Y0,X1,Y1 as fractions, X0<X1 and Y0<Y1")
+
+    shadow_for = {}
+    for spec in a.shadow_depth_for:
+        try:
+            label, value = spec.split("=", 1)
+            shadow_for[label.strip()] = float(value)
+        except ValueError:
+            p.error("--shadow-depth-for wants LABEL=VALUE, got %r" % spec)
 
     rng = random.Random(a.seed)
     nrng = np.random.default_rng(a.seed)
@@ -451,6 +525,7 @@ def main(argv=None) -> int:
 
     # ---- cut every rock out
     pool: list[tuple] = []
+    sheets_seen: list[np.ndarray] = []
     by_label: dict[str, list] = {}
     report: dict = {"rocks": [], "settings": {k: v for k, v in vars(a).items()}}
     size = None
@@ -459,6 +534,8 @@ def main(argv=None) -> int:
         if "=" not in spec:
             p.error("--rock wants SESSION=LABEL, got %r" % spec)
         session, label = (s.strip() for s in spec.split("=", 1))
+        ra = argparse.Namespace(**vars(a))
+        ra.shadow_depth = shadow_for.get(label, a.shadow_depth)
         rows = []
         for f in frames_of(session):
             img = cv2.imread(str(f))
@@ -466,19 +543,22 @@ def main(argv=None) -> int:
                 rows.append({"path": str(f), "ok": False, "reason": "unreadable"})
                 continue
             size = size or (img.shape[1], img.shape[0])
-            r = cut_out(img, a)
+            r = cut_out(img, ra)
             r["path"] = str(f)
             rows.append(r)
             if r["ok"]:
+                sheets_seen.append(r["sheet"])
                 cut = {"rgb": r["rgb"], "alpha": r["alpha"]}
                 pool.append((label, cut))
                 by_label.setdefault(label, []).append(cut)
         kept = sum(r["ok"] for r in rows)
         sheets = cutout_sheets(rows, label + "-" + Path(session).name, out / "_review")
-        print("  %-14s %4d cut out, %d rejected  (%d sheet(s))"
-              % (label, kept, len(rows) - kept, sheets))
+        print("  %-14s %4d cut out, %d rejected  (%d sheet(s))%s"
+              % (label, kept, len(rows) - kept, sheets,
+                 "  shadow-depth %.2f" % ra.shadow_depth if label in shadow_for else ""))
         report["rocks"].append({
             "session": session, "label": label, "kept": kept,
+            "shadow_depth": ra.shadow_depth,
             "frames": [{"frame": Path(r["path"]).name, "ok": r["ok"],
                         "reason": r.get("reason", ""),
                         "area_pct": round(100 * r.get("area_frac", 0), 2)} for r in rows]})
@@ -488,15 +568,27 @@ def main(argv=None) -> int:
 
     bg_frames = [f for s in a.bg for f in frames_of(s)]
     bg_images = [f for s in a.bg_image for f in image_files(s)]
-    bgs = Backgrounds(bg_frames, bg_images, size)
+    # The sheet is white, so whatever colour the board saw it as is the board's cast.
+    sheet = np.median(np.array(sheets_seen), axis=0)
+    cast = sheet / sheet.mean()
+    if a.bg_zoom < 1:
+        p.error("--bg-zoom must be 1 or more")
+    bgs = Backgrounds(bg_frames, bg_images, size, cast, a.bg_zoom)
     print("\nbackgrounds: %d arena frame(s), %d picture(s)" % (len(bg_frames), len(bg_images)))
+    if bg_images:
+        print("  pictures tinted with the board's cast, B %.2f  G %.2f  R %.2f"
+              % tuple(cast))
+    report["cast_bgr"] = [round(float(v), 3) for v in cast]
 
     # ---- compose
     boxes: dict[str, list] = {}
     preview: list[np.ndarray] = []
     made, failed = 0, 0
+    # The preview is spread across every rock, not filled by whichever came first.
+    per_label_preview = max(2, 40 // len(by_label))
     for label, cuts in by_label.items():
         n = 0
+        shown = 0
         for cut in cuts:
             for _ in range(a.per_frame):
                 canvas, bx = compose((label, cut), pool, bgs, rng, a)
@@ -509,7 +601,8 @@ def main(argv=None) -> int:
                 (out / "upload" / name).write_bytes(data)
                 boxes[name] = bx
                 made += 1
-                if len(preview) < 40 and rng.random() < 0.15:
+                if shown < per_label_preview and rng.random() < 0.15:
+                    shown += 1
                     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
                     for b in bx:
                         cv2.rectangle(img, (b["x"], b["y"]),
