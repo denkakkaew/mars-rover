@@ -108,7 +108,7 @@ Interactive instead, with a window and the keyboard:
 python vision/capture.py --url http://rover-cam.local --raw --lock
 ```
 
-`SPACE` saves, `B` toggles burst, `L` re-locks, `Q` quits.
+`SPACE` or `ENTER` saves, `B` toggles burst, `L` re-locks, `Q` quits.
 
 ## Capturing from the webcam — `capture.py`
 
@@ -121,7 +121,7 @@ python vision/capture.py --label red-round   --element Iron
 python vision/capture.py --label background  --element None
 ```
 
-In the window: **SPACE** saves the frame inside the yellow guide box, **B** toggles burst
+In the window: **SPACE** or **ENTER** saves the frame inside the yellow guide box, **B** toggles burst
 capture, **L** re-attempts the camera lock, **Q** quits. Burst only saves frames that
 differ enough from the last one saved, so sweeping the rock through poses fills the class
 quickly while holding it still does not.
