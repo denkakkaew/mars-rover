@@ -223,8 +223,9 @@ var _rtt_log := RttLog.new()
 const DetectionApi := preload("res://scripts/detection_api.gd")
 var _detection_api := DetectionApi.new()
 
-## The physical joystick box (step CB.2, docs/control-box.md). Its sticks sit in `_held`
-## and `_head_held` under BOX, beside the touch stick and the keys, and sum with them.
+## The physical joystick box (steps CB.2 and CB.4b, docs/control-box.md). Its sticks sit
+## in `_held` and `_head_held` under BOX, beside the touch stick and the keys, and sum
+## with them. Its buttons press the same handlers as the on-screen buttons.
 const ControlBox := preload("res://scripts/control_box.gd")
 var _control_box := ControlBox.new()
 const BOX := "Box"
@@ -259,6 +260,7 @@ func _ready() -> void:
 	_control_box.drive_changed.connect(_on_box_drive)
 	_control_box.head_changed.connect(_on_box_head)
 	_control_box.online_changed.connect(_on_box_online)
+	_control_box.button_pressed.connect(_on_box_button)
 	add_child(_control_box)
 	_schedule_touch_audit()
 
@@ -448,6 +450,27 @@ func _on_box_head(value: Vector2) -> void:
 		if not was_held:
 			_send_head()  # respond on the push, not a tick later
 	_highlight_head()
+
+
+## One press of a box button (step CB.4b). Each does exactly what its on-screen button or
+## key does, under the same conditions — the box adds no way round any rule. A press
+## arrives once; holding the button does nothing more (control_box.gd).
+func _on_box_button(button: String) -> void:
+	match button:
+		"stop":
+			_on_stop_pressed()
+			# _on_stop_pressed latches the box from _box_drive, which a stick push in the
+			# same datagram has not reached yet; the box's own reading already has it.
+			if _control_box.drive != Vector2.ZERO:
+				_box_latched = true
+		"analyse":
+			_analysis_panel.request_analyse()
+		"speed":
+			_on_speed_toggled()
+		"centre":
+			# The same gate as the C key: no head, or no live link, and it does nothing.
+			if _head_enabled():
+				_centre_head()
 
 
 ## A box appearing mid-session with its stick already over must not drive: it has to

@@ -135,6 +135,11 @@ the disc is stretched onto the square so a corner gives full throttle *and* full
   same way and is mirrored the same way. Its CONTROL BOX chip sits after DETECTOR in the
   subsystems row. Unlike the keyboard it keeps driving when the window loses focus, and
   after STOP or a link loss it must return to centre before it drives again.
+- **The box has its own STOP, ANALYSE, SPEED and CENTRE buttons** (step CB.4,
+  2026-12-11), because the operator station is now one screen with **no touch**. The
+  operator need not reach the on-screen buttons at all. They stay, for the mouse and as
+  the display of each button's state (ANALYSE lit, SPEED's mode), and they still sit in
+  the touch audit in case a touchscreen returns.
 
 **The analysis panel is mostly a display**: its one control is the ANALYSE button, sized
 like the others (100 px tall) and covered by the startup touch audit. It held the arm controls until proposal

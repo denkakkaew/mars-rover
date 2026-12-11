@@ -110,7 +110,16 @@ Driving is still the primary line of work.
   `_head_held` under `BOX`; 300 ms of silence is a release; after STOP or a link
   drop / connect / mismatch it must return to centre before it drives again
   (`_box_latched`); and unlike the keyboard it keeps driving when the window loses
-  focus. `[env:controlbox]` is `atmelavr`, a
+  focus. **CB.4 (2026-12-11):** the operator station is down to one screen with no touch,
+  so the box gains four push buttons on D2–D5: red STOP, and green ANALYSE / SPEED /
+  CENTRE. The sticks' push switches stay unused. **CB.4a (the Nano line gains a sixth
+  field; the bridge debounces the buttons) is flashed on COM7; the button bench check is
+  pending. CB.4b (the datagram is `v:2` with a `buttons` list; `control_box.gd` emits
+  `button_pressed` and `console.gd`'s `_on_box_button` calls the on-screen buttons'
+  handlers) passed a scripted simulator run, 16/16; not yet tried with the real box.**
+  A button acts on the press, never the hold; one held as the box appears is ignored
+  until let go, except STOP. `drive` is updated before presses are emitted, so STOP and
+  a push in one datagram latch rather than drive (docs/control-box-plan.md). `[env:controlbox]` is `atmelavr`, a
   different architecture from every other env, and `control_box.cpp` is excluded from
   `[env:esp32dev]` like the bench sketches. `python tools/test_control_box.py` is its
   host check
@@ -241,7 +250,8 @@ share :8767 and hand the console a dead stream. [console/scripts/video_feed.gd](
 owns the video transport the way `rover_link.gd` owns the link: every socket read and JPEG
 decode runs on a worker thread, because a main-thread stall delays the 150 ms drive repeat
 (R1). It goes STALE after 1 s without a frame, and a stale picture is dimmed and labelled,
-never shown as live. `run-all.bat` now starts the detector minimised with `--no-window
+never shown as live. `run-all.bat` now starts the control box bridge (`tools/control_box.py`, on
+`CONTROL_BOX_COM`, default COM7) and the detector minimised with `--no-window
 --serve 8767`, so the console's video panel is the operator's only view.
 
 This departed from step 2.0's original design (detection on the board, a colour code in a
