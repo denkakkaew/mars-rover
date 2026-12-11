@@ -37,16 +37,21 @@ for a later step.
 |---|---|
 | Protocol | WebSocket (RFC 6455), text frames |
 | Rover role | **Server**, listening on port **81**, path `/` |
-| Console role | **Client**, connects to `ws://<rover-ip>:81/` |
+| Console role | **Client**, connects to `ws://rover.local:81/` (or `ws://<rover-ip>:81/`) |
 | TLS | None. Closed arena network, no secrets on the wire. |
 | Encoding | UTF-8 JSON, exactly **one complete JSON object per frame** |
 | Max frame size | **512 bytes.** A larger frame is dropped, counted, and logged; it is never partially applied. |
 | Concurrent clients | The firmware accepts multiple, but exactly **one console is supported**. Telemetry is broadcast to all connected clients; commands from any client are honoured. A second console is an operating error, not a feature. |
 
 The rover is a Wi-Fi **station** joining an existing access point (§0.5 decides the topology),
-so its address is assigned by the network and printed on the serial console at boot. The
-console's `rover_url` must be set to match; a static DHCP reservation for the rover is the
-intended arrangement.
+so its address is assigned by the network's DHCP and printed on the serial console at boot.
+**Since firmware 0.3.1 the console does not need to know it**: the rover announces itself by
+mDNS as `rover.local`, with a `_rover._tcp` service on port 81 whose TXT record carries
+`proto` and `fw`, and the console's committed `rover_url` is `ws://rover.local:81/`. Naming
+is discovery only — finding the rover by name grants nothing, and §5's handshake still
+gates arming. Where mDNS is blocked, a DHCP reservation or `ROVER_STATIC_IP` plus a
+`ROVER_URL` override reaches it by address. (The rover held a static 192.168.1.50 until
+firmware 0.3.2.)
 
 **Bluetooth fallback** (§4.3, risk R1) reuses this entire message catalogue unchanged. Only
 the transport differs — the framing rule becomes one JSON object per BT packet. Nothing in
@@ -197,7 +202,8 @@ Two consequences the console has to respect, both from
 
 - **There is no small heading correction.** The only correction available is a full-lock turn
   the other way, so driving straight is a series of taps rather than a held input. The S.13
-  nudge primitive matters more here, not less.
+  nudge primitive matters more here, not less. *(This is the 0.2.x three-position axle. Since
+  fw 0.3.0 steering is proportional, and since 2026-12-08 the console has no nudge buttons.)*
 - **Failing safe centres the steering** — see §6.1.
 
 ### 3.3 `stop` — explicit stop

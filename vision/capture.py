@@ -33,8 +33,8 @@ are told when it does. Aim a neutral grey or white card at the lens under the li
 will shoot in, then lock, then shoot.
 
 Usage:
-    python vision/capture.py --url http://192.168.1.39 --raw --lock
-    python vision/capture.py --url http://192.168.1.39 --label green-sharp --element Helium
+    python vision/capture.py --url http://rover-cam.local --raw --lock
+    python vision/capture.py --url http://rover-cam.local --label green-sharp --element Helium
     python vision/capture.py --label green-sharp --element Helium      # webcam
     python vision/capture.py --label red-round --element Iron --import ./phone-photos
     python vision/capture.py --status
@@ -591,7 +591,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(
         description="Capture and label rock images for the step 2.0c detection POC.")
     p.add_argument("--url",
-                   help="board base URL, e.g. http://192.168.1.39 (step 2.0b.2 "
+                   help="board base URL, e.g. http://rover-cam.local (step 2.0b.2 "
                         "firmware). Omit to use the PC webcam.")
     p.add_argument("--raw", action="store_true",
                    help="save whole frames, unlabelled, for an annotation tool")

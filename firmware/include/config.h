@@ -190,29 +190,37 @@ constexpr uint8_t PIN_STATUS_LED = 2;
 // Wire format and failsafe contract: docs/protocol.md.
 constexpr uint16_t CONTROL_WS_PORT = 81;
 
-// The rover's address on the arena network. The firmware joins as a station, so without
-// this it takes whatever the router's DHCP hands out — and the console has no way to
-// discover it. That is tolerable on the bench with a USB serial monitor open (setup()
-// prints the address it got) and useless the moment the rover free-runs on battery, when
-// there is no serial at all.
+// The rover's address on the arena network. Empty = DHCP, which is the default since
+// firmware 0.3.2 (2026-12-08): the console finds the rover by name, as rover.local
+// (ROVER_HOSTNAME below, announced by mDNS), so it no longer needs to know the address.
 //
-// A fixed address makes the link deterministic: the console's committed default points
-// here, so battery bring-up needs no lookup step. Leave ROVER_STATIC_IP as "" to fall
-// back to DHCP.
+// It was "192.168.1.50" from 2026-08-23, chosen to sit below a .100-.200 DHCP pool on the
+// "Dean_WiFi" bench network. That router turned out to lease from much lower down (.39 to
+// .45 seen on 2026-12-08), so the fixed address was a collision waiting to happen — and it
+// only ever worked on that one network.
 //
-// Chosen for the "Dean_WiFi" bench network (192.168.1.0/24, gateway .1) on 2026-08-23.
-// .50 sits below the usual .100-.200 DHCP pool; if the router hands that pool out from
-// lower down, move this rather than fighting it, and change rover_link.gd to match.
-constexpr char ROVER_STATIC_IP[] = "192.168.1.50";
+// Still here for a network where mDNS is blocked: set an address (and the two lines after
+// it to match), and point the console at it with ROVER_URL. A router that refuses the
+// address falls back to DHCP, and the boot log reports the address actually in force.
+constexpr char ROVER_STATIC_IP[] = "";
 constexpr char ROVER_GATEWAY_IP[] = "192.168.1.1";
 constexpr char ROVER_SUBNET_MASK[] = "255.255.255.0";
+
+// The rover's name on the network, announced by mDNS once it is associated, so the
+// console can reach it as ws://rover.local:81/ whatever address it holds — static or
+// DHCP, on this router or another. Also given to the router as the DHCP hostname, so the
+// rover is findable by name in the router's client list. The camera board announces
+// itself as "rover-cam" (src/xiao_stream.cpp). Lowercase letters, digits and '-' only.
+constexpr char ROVER_HOSTNAME[] = "rover";
 
 // Reported to the console in the `hello` reply, so a mission log can record which
 // build produced a run (docs/protocol.md 4.1).
 // 0.2.0: camera pan/tilt head actuated. 0.2.1: tilt direction reversed. 0.2.2: tilt down
 // to -60 deg. 0.2.3: both axes reversed after the servos were re-positioned.
 // 0.3.0: RC-car chassis — ESC + proportional steering servo, `steerprop`, 220k/22k divider.
-constexpr char FIRMWARE_VERSION[] = "0.3.0";
+// 0.3.1: announces itself by mDNS as rover.local (ROVER_HOSTNAME).
+// 0.3.2: DHCP instead of the static 192.168.1.50 (ROVER_STATIC_IP).
+constexpr char FIRMWARE_VERSION[] = "0.3.2";
 
 // Failsafe: if no drive command arrives within this window, the motors are cut.
 // A dropped Wi-Fi link must never leave the rover driving into the glass wall (risk R1).

@@ -99,6 +99,30 @@ Driving is still the primary line of work.
   GPIO27 and GPIO32 are all out of service. Implemented by firmware 0.3.0; its §4 is the bring-up, wheels off the
   ground. **Never flash 0.2.x onto this board with the ESC connected**: it puts 1.5 kHz PWM
   on GPIO32
+- [docs/control-box.md](docs/control-box.md) — **the joystick control box, started
+  2026-11-14 on branch `control-box`**: an Arduino Nano with two 5 kΩ joysticks (drive on
+  A0/A1, camera on A2/A3; the sticks' push switches are not used), an input device for the *console* that never
+  talks to the rover. Nano → USB serial → [tools/control_box.py](tools/control_box.py) →
+  UDP `127.0.0.1:8766` → console. **Step CB.1 passed on the bench 2026-11-15** (COM7, no
+  invert or swap flags needed). **CB.2, the console side
+  ([console/scripts/control_box.gd](console/scripts/control_box.gd)), is built and
+  simulator-tested; not yet driven on the car (CB.3).** Its sticks sum into `_held` /
+  `_head_held` under `BOX`; 300 ms of silence is a release; after STOP or a link
+  drop / connect / mismatch it must return to centre before it drives again
+  (`_box_latched`); and unlike the keyboard it keeps driving when the window loses
+  focus. **CB.4 (2026-12-11):** the operator station is down to one screen with no touch,
+  so the box gains four push buttons on D2–D5: red STOP, and green ANALYSE / SPEED /
+  CENTRE. The sticks' push switches stay unused. **CB.4a (the Nano line gains a sixth
+  field; the bridge debounces the buttons) is flashed on COM7; the button bench check is
+  pending. CB.4b (the datagram is `v:2` with a `buttons` list; `control_box.gd` emits
+  `button_pressed` and `console.gd`'s `_on_box_button` calls the on-screen buttons'
+  handlers) passed a scripted simulator run, 16/16; not yet tried with the real box.**
+  A button acts on the press, never the hold; one held as the box appears is ignored
+  until let go, except STOP. `drive` is updated before presses are emitted, so STOP and
+  a push in one datagram latch rather than drive (docs/control-box-plan.md). `[env:controlbox]` is `atmelavr`, a
+  different architecture from every other env, and `control_box.cpp` is excluded from
+  `[env:esp32dev]` like the bench sketches. `python tools/test_control_box.py` is its
+  host check
 - [console/](console/) — Godot 4 touchscreen operator console
 - [firmware/](firmware/) — PlatformIO / Arduino-ESP32 rover firmware
 
@@ -136,6 +160,7 @@ python -m platformio run -e motortest -t upload -t monitor # step 1.3 motor benc
 python -m platformio run -e xiaocam -t upload -t monitor   # step 2.0b.1x camera bring-up
 python -m platformio run -e xiaostream -t upload -t monitor # step 2.0b.2 Wi-Fi camera
 python -m platformio run -e xiaodetect -t upload -t monitor # step 2.0e live detection
+python -m platformio run -e controlbox -t upload           # step CB.1 joystick box (a Nano)
 ```
 
 **Seven bench sketches sit alongside `main.cpp`, each in its own env, and they do not all
@@ -176,8 +201,9 @@ controller and must never share a build with it.
   `/control` on **:80**. **The only camera env that needs `secrets.h`.** Two servers on two
   ports is not cosmetic: an MJPEG handler never returns, so a single-threaded server with a
   stream open starves every control endpoint — that was measured here, and `/lock` timed
-  out. Its `joinWiFi()` is also the **bounded** join that `main.cpp` still lacks (defect
-  F7), and is the shape to copy when step 1.2 fixes it.
+  out. Its `joinWiFi()` is a **bounded** join, like `main.cpp`'s since F7 was fixed. It
+  announces itself by mDNS as **`rover-cam.local`** (since 2026-12-08), so the detector
+  and `run-all.bat` reach it by name whatever DHCP address it holds.
 
 - `[env:xiaodetect]` → [src/xiao_detect.cpp](firmware/src/xiao_detect.cpp): the trained
   FOMO detector running **on** the XIAO — ⏸ **built, parked 2026-09-26**, because inference
@@ -209,13 +235,50 @@ numbers from the 2026-09-26 run in it. [vision/autolabel.py](vision/autolabel.py
 nobody draws boxes: it contrasts each rock session against the empty-floor session and writes
 the boxes itself.
 
+**One screen, started 2026-12-03 ([docs/single-screen-plan.md](docs/single-screen-plan.md)).**
+`detect_stream.py --no-window --serve 8767` drops its OpenCV window and re-serves the
+annotated frames (boxes and `OBJECT NN%` only, no banner) as MJPEG on
+`127.0.0.1:8767/stream`, for a video panel inside the console. Loopback only — the rover's
+control link is not in the path. **SV.1 (the detector side), SV.2 (the console's video
+feed and panel) and SV.3 (the video-centre layout) are built**, awaiting the user's check
+against the real camera. Since SV.3 the video fills the centre (1144 × 858 at 1920 × 1080)
+between two fixed 340 px columns: every rover control on the left (drive, then the camera
+stick) and analysis alone on the right. The nudge buttons are gone (2026-12-08);
+console-layout.md §3 has the measurements. On Windows the detector's video port is bound
+with `SO_EXCLUSIVEADDRUSE`, because `http.server`'s `SO_REUSEADDR` let a second detector
+share :8767 and hand the console a dead stream. [console/scripts/video_feed.gd](console/scripts/video_feed.gd)
+owns the video transport the way `rover_link.gd` owns the link: every socket read and JPEG
+decode runs on a worker thread, because a main-thread stall delays the 150 ms drive repeat
+(R1). It goes STALE after 1 s without a frame, and a stale picture is dimmed and labelled,
+never shown as live. `run-all.bat` now starts the control box bridge (`tools/control_box.py`, on
+`CONTROL_BOX_COM`, default COM7) and the detector minimised with `--no-window
+--serve 8767`, so the console's video panel is the operator's only view.
+
 This departed from step 2.0's original design (detection on the board, a colour code in a
 `tag` frame). **Accepted 2026-09-26** with the other three drifts — the XIAO for the
 ESP32-CAM, a bought board, a CNN for colour thresholds — when the user closed the review.
 
-**Known defect F7**: `main.cpp`'s Wi-Fi join is an unbounded `while` loop — a wrong password or
-an absent AP hangs the board in `setup()` forever, so the WebSocket server never starts and the
-console cannot tell it from dead silicon. See IMPLEMENTATION_PLAN.md step 1.2.
+**Defect F7 is fixed** (2026-09-14): `main.cpp` joins Wi-Fi without blocking and retries in the
+background, so a wrong password or an absent AP no longer hangs the board in `setup()`.
+
+**Both boards are found by name, not address (2026-12-08).** The rover announces itself by
+mDNS as **`rover.local`** (fw 0.3.1, `ROVER_HOSTNAME` in `config.h`) and takes a DHCP address
+(fw 0.3.2 — `ROVER_STATIC_IP` is now empty; it was 192.168.1.50). The camera is
+**`rover-cam.local`**. The console's committed `rover_url` is `ws://rover.local:81/` and
+`run-all.bat`'s `CAMERA_URL` is `http://rover-cam.local`; `ROVER_URL` / `CAMERA_URL` still
+override them. Godot caches a resolved hostname for the life of the process, so
+`rover_link.gd` calls `IP.clear_cache()` before every reconnect, or a rover that came back on
+a new lease would be dialled at its old one. Windows resolves `.local` itself, but not on a
+network profile set to **Public**; set the Wi-Fi network to **Private**. **Windows itself
+also holds a `.local` answer for about two minutes**, invisible to `ipconfig /displaydns`:
+when the rover first moved .50 → .46 (2026-12-08), `ping rover.local` still said .50 while
+the rover was answering mDNS queries with .46. The console's 2 s retry rides it out; a
+"rover.local is at an address nothing answers on" is that, not a firmware fault. **Never
+hand a `.local` name to `requests` per frame**: it asks for IPv6 too, the boards have none,
+and Windows took **7.25 s** to give up on the AAAA answer, again each time the cache lapsed
+(measured: 7–8 fps by name against 15 by IP). `detect_stream.py`'s `StreamSource` resolves
+the name once, IPv4 only (`socket.gethostbyname`), uses the address, and re-resolves only
+when `/snap` fails.
 
 The first build downloads the Xtensa toolchain and the pinned libraries. Copy
 `firmware/include/secrets.h.example` to `secrets.h` (gitignored) and fill in real Wi-Fi
@@ -499,6 +562,12 @@ file, otherwise it lands in the Godot user data folder and the path is printed a
   (connect, reconnect, handshake, JSON framing, the drive repeat, RTT probing); UI scripts
   call its methods and read its state, and never touch the socket. It exposes `is_linked()`
   and friends rather than making callers reach into its `State` enum.
+- [console/scripts/video_feed.gd](console/scripts/video_feed.gd) owns the video transport the
+  same way (SV.2), and [video_panel.gd](console/scripts/video_panel.gd) only displays it.
+  **Every socket read and JPEG decode stays on its worker thread**: the drive repeat runs
+  from `rover_link.gd`'s `_process`, so a main-thread stall is a late repeat (R1). The main
+  thread only uploads the newest finished image. Measured: no change to the repeat gap or
+  RTT p95 with the video on (single-screen-plan.md).
 - The console assumes a **15.6" 1920×1080 touchscreen until step 0.4 picks one**, and audits
   every touch target against a 15 mm minimum at startup — see
   [docs/console-layout.md](docs/console-layout.md). The audit's millimetre figures are only
@@ -508,7 +577,10 @@ file, otherwise it lands in the Godot user data folder and the path is printed a
   `ROVER_URL` (point at the simulator), `RTT_LOG` (latency CSV path), `CONSOLE_SHOT` /
   `CONSOLE_SHOT_DELAY` (capture a PNG after N seconds and exit), `COMPOSITION_TABLE`
   (alternative label→composition file), `DETECTION_API_PORT` / `DETECTION_API_BIND` (where
-  the detector's API listens; default `127.0.0.1:8765`).
+  the detector's API listens; default `127.0.0.1:8765`), `CONTROL_BOX_PORT` /
+  `CONTROL_BOX_BIND` (where the joystick box's UDP listener binds; default
+  `127.0.0.1:8766`), `VIDEO_URL` (the MJPEG stream the video panel shows; default
+  `http://127.0.0.1:8767/stream`).
 - [console/scripts/detection_api.gd](console/scripts/detection_api.gd) is the console's
   one inbound API, fed by [vision/detect_stream.py](vision/detect_stream.py), which only
   reports detections at or above `--min-confidence` (0.70). Two verbs:

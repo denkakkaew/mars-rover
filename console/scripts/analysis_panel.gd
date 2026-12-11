@@ -57,6 +57,7 @@ const COLOR_WARN := Color("ffb300")
 const COLOR_FAULT := Color("ff5252")
 const COLOR_IDLE := Color("78909c")
 
+## The heading still counts every analysed sample; this is how many are listed.
 const LOG_ROWS_SHOWN := 5
 
 @onready var _status: Label = $Column/Signal/Status
@@ -243,6 +244,15 @@ func _set_online(online: bool) -> void:
 
 
 # --- Analysis -------------------------------------------------------------------------
+
+## The control box's ANALYSE button (step CB.4b). Exactly a click on the on-screen
+## button: nothing at all while that button is disabled.
+func request_analyse() -> void:
+	if _analyse.disabled:
+		print("Analysis: ANALYSE ignored, nothing steady in view")
+		return
+	_on_analyse_pressed()
+
 
 func _on_analyse_pressed() -> void:
 	# The button is disabled unless this holds; checked again because a snapshot may have

@@ -157,12 +157,14 @@ const NUDGE_SEC := 0.35
 signal speed_mode_changed(mode: Speed)
 signal nudge_state_changed(running: bool)
 
-## The rover's fixed address on the arena network — it must match ROVER_STATIC_IP in
-## firmware/include/config.h, which is what makes it predictable enough to commit here.
-## (It was 192.168.4.1 while no rover existed; that is the ESP32's *soft-AP* address, and
-## this firmware joins an existing network as a station instead, so it never had it.)
-## Override with ROVER_URL to reach the simulator or a rover on a different network.
-@export var rover_url := "ws://192.168.1.50:81/"
+## The rover by name, not by address: since firmware 0.3.1 it announces itself by mDNS as
+## rover.local (ROVER_HOSTNAME in firmware/include/config.h), and takes whatever address
+## the router's DHCP gives it — so this default holds on any network the rover can join.
+## (It was ws://192.168.1.50:81/, a static IP, until 2026-12-08, and 192.168.4.1 before
+## that — the ESP32's soft-AP address, which this firmware never had.) Windows resolves
+## .local names itself; a network set to "Public" blocks that, so set it to "Private".
+## Override with ROVER_URL to reach the simulator, or a rover by IP if mDNS is blocked.
+@export var rover_url := "ws://rover.local:81/"
 @export var auto_connect := true
 
 var state: State = State.DISCONNECTED
@@ -227,12 +229,30 @@ func _ready() -> void:
 
 func connect_to_rover() -> void:
 	_reset_session()
+	# Godot caches every hostname it resolves for the life of the process, and never
+	# expires the entry. With the rover on DHCP, a rover that rebooted onto a new address
+	# would then be dialled at its old one until the console restarted. Forgetting it on
+	# each attempt costs one lookup (~6 ms, measured, on Godot's resolver thread — not
+	# this one) per reconnect, and nothing while linked.
+	var host := _url_host(rover_url)
+	if host != "" and not host.is_valid_ip_address():
+		IP.clear_cache(host)
 	var err := _socket.connect_to_url(rover_url)
 	if err != OK:
 		push_warning("Rover link: connect_to_url(%s) failed with %d" % [rover_url, err])
 		_set_state(State.DISCONNECTED)
 	else:
 		_set_state(State.CONNECTING)
+
+
+## The host part of a ws:// URL — "rover.local" from "ws://rover.local:81/". Empty if the
+## URL has no host, which leaves connect_to_url to report the malformed URL itself.
+static func _url_host(url: String) -> String:
+	var rest := url.get_slice("://", 1) if url.contains("://") else url
+	rest = rest.get_slice("/", 0)
+	if rest.begins_with("["):  # IPv6 literal: never a name, so nothing to forget
+		return ""
+	return rest.get_slice(":", 0)
 
 
 ## State predicates, so UI scripts never have to reach across into this script's enum.

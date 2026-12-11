@@ -352,6 +352,12 @@ S.7 are unchanged by the extra command traffic.
 **Review gate:** live demo of a fine approach and a nudge, plus the touch audit output.
 ⛔ Stop for approval.
 
+> **2026-12-08: the nudge buttons are off the screen.** When the video took the centre of the
+> console (SV.3, [docs/single-screen-plan.md](docs/single-screen-plan.md)), the user had FWD,
+> BACK, ARC L and ARC R removed. Proportional steering since fw 0.3.0 makes small corrections
+> with the stick, and the control box is the main way to drive. The speed modes and throttle
+> curve stay. `rover_link.gd` still implements `nudge()`, but nothing on screen calls it.
+
 ---
 
 ## Steered-chassis rework (S.14 – S.15) — forced by the 0.2 decision, 2026-08-13
@@ -835,6 +841,13 @@ returning AP recovers the rover without a power cycle; or fall back to SoftAP so
 can always reach it. **Not fixed — it changes boot behaviour of the safety-critical firmware
 and deserves its own gate.**
 
+**✅ Fixed in commit 70fc54b (2026-09-14)**, by the second option: `beginWifi()` /
+`serviceWifi()` in `main.cpp` start the join without waiting, bring the WebSocket server up
+regardless, and retry every `WIFI_RETRY_INTERVAL_MS` in the background; the status LED's fast
+flicker says "hunting for the AP". Recorded here 2026-12-08, when the finding was noticed
+still reading as open. Since firmware 0.3.1 the rover is also found by name, as
+`rover.local` (mDNS), and since 0.3.2 it takes a DHCP address rather than a static one.
+
 ### Still blocked
 
 | Blocker | Needs |
@@ -977,7 +990,8 @@ Also measure, because S.13/S.15 depend on all of these and all are currently gue
   has never met a motor.
 - **The coast distance** from full throttle, and how far one 350 ms nudge actually travels.
   S.15 predicts **~2 cm per nudge on sand**, and ~0.9° of heading change for an ARC nudge; if
-  either is far off, `NUDGE_SEC` is retuned here, not guessed at again.
+  either is far off, `NUDGE_SEC` is retuned here, not guessed at again. *(Since 2026-12-08
+  the console has no nudge buttons, so this matters only if they come back.)*
 - **The minimum turning circle**, at full lock, with a tape measure. S.15 predicts **0.95 m
   against a 1.30 m drivable width** from a 0.155 m wheelbase and 25° of lock — but that
   verdict is knife-edge in the lock angle: **15° of lock instead of 25° needs 1.41 m and does
@@ -1477,6 +1491,12 @@ detector the same day (branch `ui-improve`): a live "rock in view" readout from 
 a composition card keyed by detector label in `compositions.json` format 2, and a DETECTOR
 chip in place of RFID on the readiness row. The detector still runs as its own window;
 whether the console absorbs the video (TRAINING.md §6.6) remains open.
+
+> **2026-12-08: the console absorbed the video** ([docs/single-screen-plan.md](docs/single-screen-plan.md),
+> steps SV.1–SV.3, branch `control-box`). `detect_stream.py --no-window --serve 8767`
+> re-serves the annotated frames on loopback, the console shows them in a central video
+> panel, and `run-all.bat` starts the detector with no window. Built and simulator-tested;
+> the check against the live XIAO stream is still open.
 
 ---
 
