@@ -14,6 +14,11 @@ in place as a reference for what "working" looks like. It belongs to
 (auto-labelling) and 2.0e (live inference); see [README.md](README.md) for why this POC departs from step 2.0's recorded
 colour-and-size decision.
 
+**For the real rocks in the finished arena, follow section 8**, the route taken on
+2026-12-12. Sections 2–5 are the September bench run with two stand-in rocks: still the
+reference for *why* each step is there, but its auto-labeller does not work on the printed
+arena floor.
+
 **Budget about two hours** the first time, most of it shooting and waiting on training.
 
 ---
@@ -170,6 +175,10 @@ python vision/autolabel.py --list
 ---
 
 ## 3. Label it — automatically
+
+> **In the finished arena, use §8.2 instead.** This colour method needs a plain floor; on the
+> printed one it boxed glare, window frames and cracks, and found the black rock in none of
+> 71 photos.
 
 ```powershell
 python vision/autolabel.py --list
@@ -645,6 +654,212 @@ why the arena lighting wants settling before the corpus is shot rather than afte
 
 ---
 
+## 8. The arena route — the real rocks, 2026-12-12
+
+Sections 2–5 are the bench procedure from September: two stand-in rocks on a plain floor.
+This is what the **six real rocks in the finished arena** needed — printed Mars floor,
+wallpapered walls, glass, the arena's own lamps — and it is the route to follow from now on.
+It follows the same shape (shoot, label, train, measure, run); the label step changes, the
+white-paper composites become a second training set, and the measurement is taken on the
+PC rather than in Studio.
+
+Two things from earlier routes did not survive the arena, and they are why this exists:
+
+| | Result in the arena | Why |
+|---|---|---|
+| `autolabel.py` (§3) | 313 boxes on 384 photos, most on glare, window frames and cracks; black **0 of 71** | The printed floor has boulders, cracks and shadows of its own, and no two empty-arena views look alike, so "unusual colour" no longer means "rock" |
+| A model trained only on white-paper composites | **70.9%** correct, 9 of 20 empty frames clean | Pasted rocks under a desk lamp are not rocks under the arena lamps; black in particular was read as the printed boulders' shadows |
+
+### 8.1 Shoot in the arena
+
+Camera on the rover, sensor locked (§2.2), the arena lit as it will be for the demo. Run
+`capture.py` without `--shots` and press **SPACE** or **ENTER** for each frame, moving the
+rock between presses over the same ground §2.3 asks for: every part of the frame, near and
+far, turned and tipped.
+
+```powershell
+python vision/capture.py --url http://rover-cam.local --raw --lock --session "arena-empty"
+python vision/capture.py --url http://rover-cam.local --raw --lock --session "arena-black"
+# ... one session per rock ...
+python vision/capture.py --url http://rover-cam.local --raw --lock --session "test-arena-black"
+# ... one test session per rock, then:
+python vision/capture.py --url http://rover-cam.local --raw --lock --session "test-arena-empty"
+```
+
+| Session | Frames | 2026-12-12 |
+|---|---|---|
+| `arena-empty` | 150 | 160 |
+| each `arena-<rock>` | 60 | 41–73 |
+| each `test-arena-<rock>` | 20 | 20–28 |
+| `test-arena-empty` | 20 | **not shot** — see below |
+
+60 per rock is enough because the composites (§8.3) carry the variety, and still enough for
+an arena-only model to stand on its own, which is what makes the comparison in §8.4 fair.
+Range of distances matters more than count — §5.2 is what happens otherwise.
+
+**Shoot `test-arena-empty`.** On 2026-12-12 it was missed, so the last 20 of the 160
+empty frames were held out instead, as copies, and the other 140 became the training
+negatives:
+
+```powershell
+$s = "vision/dataset/_raw/20261212-155040"
+New-Item -ItemType Directory "$s-train", "$s-heldout" | Out-Null
+$f = Get-ChildItem $s -Filter *.jpg | Sort-Object Name
+$f[0..139]   | Copy-Item -Destination "$s-train"
+$f[140..159] | Copy-Item -Destination "$s-heldout"
+```
+
+The end of a session is a weaker test than a session of its own: same minutes, same light,
+neighbouring views. Every test session that day was also shot the same afternoon under the
+same lamps, so §8.6 measures new views, not a change of light.
+
+### 8.2 Label: a model proposes, you check every box
+
+[modellabel.py](modellabel.py) replaces §3 here. Each session holds one known rock, so the
+question is not *what* is in the photo but *where the black rock is*. An existing model
+answers that: its channel for the session's class is read over three square crops (left,
+centre, right, so a rock in the side columns is still found), the strongest cell seeds
+GrabCut, and GrabCut draws a tight box round the rock. Then a window shows you every
+proposal.
+
+```powershell
+python vision/modellabel.py --out arena --negatives 20261212-155040-train `
+    --rock 20261212-162726=dark-green --rock 20261212-163546=silver `
+    --rock 20261212-164432=orange-green --rock 20261212-165411=deep-blue `
+    --rock 20261212-170225=black --rock 20261212-170813=yellow
+python vision/modellabel.py --out test-arena --negatives 20261212-155040-heldout `
+    --rock 20261212-173134=dark-green --rock 20261212-172913=silver `
+    --rock 20261212-172121=orange-green --rock 20261212-173319=deep-blue `
+    --rock 20261212-172503=black --rock 20261212-171846=yellow
+```
+
+| Key | |
+|---|---|
+| **ENTER** / SPACE | the box is right |
+| **click** the rock | redraw the box round the click |
+| **drag** | draw the box by hand |
+| **X** | drop the photo |
+| BACKSPACE | back one |
+| **Q** | save and quit — the same command resumes where you stopped |
+
+The box is yellow when it passed the automatic checks, red with the reason when it did not
+(`model unsure`, `fills seed`, `at border`, `tiny`), and green once you have accepted it.
+**Only accepted frames reach `upload/`**, so a wrong proposal cannot slip in unseen.
+`--flagged-only` reviews just the red ones and `--trust-auto` exports the unchecked yellow
+ones; neither is safe for a rock the model is known to confuse.
+
+It needs a model that already knows the classes. On 2026-12-12 that was the composite-only
+model from the white-paper photos — which is the one useful thing it did in the arena. For a
+new rock with no model yet, train the composites first (§8.3) and propose with that.
+
+Proposals that passed the automatic checks, 2026-12-12:
+
+| | dark-green | silver | orange-green | deep-blue | black | yellow |
+|---|---|---|---|---|---|---|
+| training | 35/60 | 35/41 | 56/68 | **73/73** | **31/71** | **71/71** |
+| test | 16/20 | 17/21 | 23/28 | 23/24 | 10/21 | 20/20 |
+
+**Black needs a look at every frame**: some of its wrong proposals sat on a printed boulder's
+shadow and still passed the checks. Reviewing all 518 frames took about fifteen minutes; all
+were accepted after fixing, none dropped. The contact sheets in
+`dataset/labelled/<split>/_review/` show what went in — glance at them before uploading.
+
+### 8.3 Composites on the arena's own floor
+
+[composite.py](composite.py) cuts each rock out of the white-paper photos and pastes it onto
+the **empty-arena frames** — not onto a picture of Mars — with a contact shadow, a little
+relighting and JPEG noise. One to two rocks per frame, bigger lower in the frame.
+
+Size the pasted rocks from the arena, not by eye. The reviewed boxes from §8.2 measured
+**0.7–3.6% of the frame** (2nd–98th percentile); a cut-out's mask is about 0.7 of its box,
+so the paste range is 0.5–3%:
+
+```powershell
+python vision/composite.py --out composite-arena --bg 20261212-155040-train `
+    --rock 20261211-191911=dark-green --rock 20261211-194600=silver `
+    --rock 20261211-201134=deep-blue --rock 20261211-203014=orange-green `
+    --rock 20261211-205540=yellow --rock 20261211-211010=black `
+    --roi 0.2,0.33,0.8,0.97 `
+    --shadow-depth-for silver=0.12 --shadow-depth-for yellow=0.18 `
+    --area-min 0.005 --area-max 0.03
+```
+
+`--bg` is the **training** half of the empty floor only — composites built on held-out
+frames would leak them into training. `--roi` is where the rock sat on the paper, and the
+two `--shadow-depth-for` settings are for the rocks that differ from white paper only in
+brightness. Check `_review/cutouts-*` for ragged outlines.
+
+2026-12-12: 2,486 composites and 150 empty frames, about a minute to build. Known flaw: some
+rocks land on the walls or on the floor beyond the glass, because `--floor-top` is a fixed
+fraction of the frame and the arena's floor line moves with the view. It was left in;
+context-free rocks cost little.
+
+### 8.4 Train two, keep the better
+
+Whether composites help is a measurement, not a guess, so train both. Two Edge Impulse
+projects, settings identical to §4 (Object detection, 160 × 160, **Fit shortest axis**, RGB,
+FOMO MobileNetV2 0.35, 60 cycles, learning rate 0.001):
+
+| Project | Training | Testing |
+|---|---|---|
+| **A** arena only | `labelled/arena/upload` (524) | `labelled/test-arena/upload` (154) |
+| **B** arena + composites | `labelled/arena/upload` + `labelled/composite-arena/upload` (≈3,160) | `labelled/test-arena/upload` (154) |
+
+Export each as §6.1 describes — C++ library, TensorFlow Lite, **float32**, EON off.
+
+### 8.5 Score them on the PC, the same way
+
+Pull each `.tflite` out of its zip next to a `.labels` file (§6.1), then:
+
+```powershell
+python vision/score_models.py --split test-arena `
+    vision/model/6-rocks-arena.tflite vision/model/6-rocks-arena-composite.tflite
+```
+
+[score_models.py](score_models.py) runs every model over the same held-out frames with the
+detector's own rule — threshold 0.5, reported at 0.70 — and calls a rock correct only when
+a detection of the right class is centred on its box. Studio's Model testing scores each
+project on its own terms; this puts both on one ruler, and is the figure the 95% gate is
+read from.
+
+### 8.6 Reference result, 2026-12-12
+
+| Model | Rocks named correctly | Empty floor, nothing reported | Stray detections |
+|---|---|---|---|
+| **A** arena only | 132/134 (98.5%) | 20/20 | 0 |
+| **B** arena + composites | **133/134 (99.3%)** | 20/20 | 1 |
+| composites only (white paper, Mars picture) | 95/134 (70.9%) | 9/20 | 132 |
+
+Black went from 2/21 to **21/21** in both new models. A missed one dark-green and called
+one orange-green dark-green; B called one orange-green silver. One photo between them is
+inside the noise.
+
+What this says:
+
+- **Real arena photos are what made it work** — fewer than 400 of them took the model from
+  71% to 98%. Composites alone are not a substitute.
+- **Composites did not hurt and may help a little.** B is installed as the default for the
+  variety it saw (more positions, two rocks at once); A stays beside it.
+- **Both clear step 2.3's 95%** on held-out frames, so the ArUco fallback is not triggered
+  by this run. The test was the same afternoon under the same lamps, though, so the live
+  check — §6.3, driving the rover, step 2.3's 100 detections — is still the real proof.
+
+### 8.7 Install
+
+```
+vision/model/6-rocks-arena-composite.tflite   B -- newest, so the detector's default
+vision/model/6-rocks-arena-composite.labels
+vision/model/6-rocks-arena.tflite             A
+vision/model/6-rocks-arena.labels
+```
+
+The detector and `run-all.bat` take the newest `.tflite` in `vision/model/`, with its
+`.labels`. To run A instead: `--model vision/model/6-rocks-arena.tflite`. No reflash, no
+console change — the console's [compositions.json](../console/data/compositions.json)
+already has all six labels.
+
+---
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -657,6 +872,9 @@ why the arena lighting wants settling before the corpus is shot rather than afte
 | Phone photos silently skipped | HEIC is not in `IMAGE_SUFFIXES`, and OpenCV cannot decode it anyway | iPhone: Settings → Camera → Formats → **Most Compatible**. Better: shoot through the board |
 | `autolabel.py` rejects most frames | Rock colour too close to the floor's | Lower `--score-min`; if that fails the rock is genuinely not separable by colour |
 | Boxes on the room, not the rock | Distractors low in frame | Re-shoot with the arena's edges out of view, or crop |
+| `autolabel.py` boxes glare, cracks, window frames in the arena | The printed floor out-contrasts the rock | Label with `modellabel.py` instead — §8.2 |
+| `modellabel.py` proposes boxes on the wrong thing | The proposing model confuses that rock with the floor (black with boulder shadows, 2026-12-12) | Review every frame, not `--flagged-only`; click the rock and ENTER |
+| `modellabel.py` click gives no box | Rock too close in colour to the floor round it | Drag the box by hand |
 | Learning block list has no object detection | Project is in classification mode | Dashboard → Project info → Labeling method |
 | `no .tflite in vision/model` | The export was a C++/Arduino library, or EON was on | Export **TensorFlow Lite**, or pull `tflite-model/*.tflite` out of a non-EON C++ zip — §6.1 |
 | `ModuleNotFoundError: ai_edge_litert` | Runtime not installed | `python -m pip install -r tools/requirements.txt` |
@@ -679,7 +897,10 @@ why the arena lighting wants settling before the corpus is shot rather than afte
 | | |
 |---|---|
 | [capture.py](capture.py) | shoot through the board or a webcam; locks the sensor and records what it accepted |
-| [autolabel.py](autolabel.py) | finds the rock and writes the boxes; builds the Edge Impulse upload folders |
+| [autolabel.py](autolabel.py) | finds the rock and writes the boxes; builds the Edge Impulse upload folders — plain floors only |
+| [modellabel.py](modellabel.py) | **arena labelling**: a trained model proposes each box, you accept or fix it — §8.2 |
+| [composite.py](composite.py) | pastes white-paper rock cut-outs onto empty-arena frames — §8.3 |
+| [score_models.py](score_models.py) | scores several models on one held-out split with the detector's rule — §8.5 |
 | [detect_stream.py](detect_stream.py) | **the live detector** — pulls the board's stream, runs the model, draws the element name |
 | `model/*.tflite` | the trained model the host runs (gitignored) |
 | [../firmware/src/xiao_detect.cpp](../firmware/src/xiao_detect.cpp) | the parked on-board detector, §7 |
@@ -687,6 +908,7 @@ why the arena lighting wants settling before the corpus is shot rather than afte
 | `dataset/_raw/<session>/` | untouched frames as shot |
 | `dataset/manifest.json` | label → element, and the capture provenance of every session |
 | `dataset/labelled/<split>/upload/` | what gets uploaded |
+| `dataset/labelled/<split>/modellabel.json` | every reviewed frame, its box and whether it was accepted — what lets a review resume |
 | [README.md](README.md) | why this POC exists and where it departs from step 2.0 |
 
 Three firmware-side notes that outlive this document: the sensor lock is not optional, the
