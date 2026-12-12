@@ -322,7 +322,7 @@ def draw_overlay(view, *, title, saved, total, session, lock_msg, lock_ok, burst
         % (saved, total, "BURST" if burst else "single", w, h), 50)
     put(lock_msg, 70, (120, 255, 120) if lock_ok else (120, 160, 255), 0.5)
     put("source: %s" % source_desc, 88, (200, 200, 200), 0.45)
-    put("SPACE save   B burst   L lock   Q quit   [%s]" % session, 106,
+    put("SPACE/ENTER save   B burst   L lock   Q quit   [%s]" % session, 106,
         (200, 200, 200), 0.45)
 
     if flash > 0:
@@ -484,7 +484,7 @@ def do_capture(args) -> int:
     if args.shots:
         print("Capturing %d frame(s) from %s, headless." % (args.shots, source.description))
     else:
-        print("Capturing from %s. SPACE saves, B toggles burst, L locks, Q quits."
+        print("Capturing from %s. SPACE or ENTER saves, B toggles burst, L locks, Q quits."
               % source.description)
     if raw:
         print("Raw mode: whole frames, no crop, into %s" % out_dir)
@@ -555,7 +555,8 @@ def do_capture(args) -> int:
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), 27):
                 break
-            if key == ord(" "):
+            # ENTER is 13 on Windows and 10 elsewhere; both save, same as SPACE.
+            if key in (ord(" "), 13, 10):
                 take = True
             elif key == ord("b"):
                 burst = not burst
