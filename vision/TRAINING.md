@@ -459,6 +459,23 @@ If what you have is a **C++ library** export instead, it contains the same file 
 and copy it out. An EON-compiled export has no `.tflite` in it at all; by then the model has
 been turned into C++ source.
 
+**Then give it its class names.** A `.tflite` carries none, so they go beside it in a file
+of the same name ending `.labels` — one name per line, in the model's output order:
+
+```
+vision/model/6-rocks-fomo.tflite
+vision/model/6-rocks-fomo.labels     black
+                                     dark-green
+                                     ...
+```
+
+The detector reads it automatically (`--labels` overrides it), so a model and its names
+always travel together and `run-all.bat` never needs editing. Take the order from the
+export, not from memory: in a C++ library zip it is `ei_classifier_inferencing_categories`
+in `model-parameters/model_variables.h`. Without the file the detector falls back to
+guessing from `dataset/labelled/train/`, warns, and is only right for the model those
+folders trained.
+
 `vision/model/` is gitignored for size, so keep the zip somewhere else. The Studio project is
 not backed up by this repo either.
 
@@ -488,15 +505,17 @@ A window opens with the live view, a marker on each rock, and **HELIUM DETECTED*
 top. The element name comes from `dataset/manifest.json`, never from the model — re-dressing
 the arena needs no retraining.
 
-**Lock the sensor first, every session**, for the reason in §2.2: the corpus was shot with
-AGC/AEC/AWB frozen, and inference should see the colours it was trained on.
+**The sensor is locked for you.** The corpus was shot with AGC/AEC/AWB frozen (§2.2), and
+inference should see the colours it was trained on, so the detector locks the board when it
+starts and checks `/status` took it. A board that restarts comes back on auto; when the
+stream recovers the detector notices and locks it again. `--no-lock` leaves it alone.
 
 | Switch | |
 |---|---|
 | `--bench 200` | no window; prints end-to-end fps and mean inference time |
 | `--source <folder>` | replay stills instead of the board — checks the pipeline with nothing on the network |
 | `--threshold 0.7` | confidence a grid cell needs; raise it if the floor triggers |
-| `--labels a,b` | class names in the model's output order, if the training folders are gone |
+| `--labels a,b` | class names in the model's output order, overriding the model's `.labels` file |
 | `--model <path>` | a specific `.tflite` instead of the newest in `vision/model/` |
 
 Keys in the window: `q` quit, `space` pause, `s` save the frame with its overlay to
@@ -643,7 +662,7 @@ why the arena lighting wants settling before the corpus is shot rather than afte
 | `ModuleNotFoundError: ai_edge_litert` | Runtime not installed | `python -m pip install -r tools/requirements.txt` |
 | `numpy.core._multiarray_umath failed to import` | The installed `tensorflow` wheel is built against numpy 1.x | Ignore it — nothing here uses TensorFlow; `ai-edge-litert` is the interpreter |
 | `detect_stream.py` shows no window, no error | No frames arriving | Open `http://<ip>:81/stream` in a browser; try `--source <folder>` to prove the model path separately |
-| Wrong element announced | Class order or the manifest | `--labels a,b` sets the model's output order; the element comes from `dataset/manifest.json` |
+| Wrong element announced | Class order or the manifest | The model's `.labels` file sets the output order (§6.1); the element comes from `dataset/manifest.json` |
 | Colours look nothing like training | Sensor not locked | `curl.exe -s http://<ip>/lock`, then check `/status` reads `agc/aec/awb` 0 |
 | Link fails on undefined `*_esp32s3` symbols | `EI_CLASSIFIER_TFLITE_ENABLE_ESP_NN_S3` not defined, so the S3 assembly compiled to empty objects | Both ESP-NN flags in `library.json` — see §7.1 |
 | `run_classifier` returns an allocation error | ~300 KB arena did not fit internal RAM | The sketch's `ei_malloc` override handles it; check `/status` `psram_allocs` |

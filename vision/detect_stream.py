@@ -11,6 +11,9 @@ times faster than the ESP32-S3 and a model can be swapped without reflashing any
     python vision/detect_stream.py --bench 200          # measure, no window
     python vision/detect_stream.py --source ./some/frames/   # replay stills, no board
 
+It locks the camera's exposure and white balance at start (--no-lock to skip), because
+the model was trained on locked frames; see StreamSource.lock.
+
 WHAT IT EXPECTS. An Edge Impulse **TensorFlow Lite** export of a FOMO model, dropped in
 vision/model/ as a .tflite file. Not the C++ or Arduino library — those are for the board.
 The .tflite is the same trained model in a different wrapper, so no retraining is involved.
@@ -267,7 +270,8 @@ class StreamSource:
     # that is off can itself take seconds, so it is not repeated on every failed frame.
     RERESOLVE_SEC = 5.0
 
-    def __init__(self, base_url: str, stream_port: int = 81, timeout: float = 5.0):
+    def __init__(self, base_url: str, stream_port: int = 81, timeout: float = 5.0,
+                 lock: bool = True):
         import requests
         from urllib.parse import urlsplit
 
@@ -287,6 +291,10 @@ class StreamSource:
         self.timeout = timeout
         self.resp = None
         self.buf = b""
+        self.want_lock = lock
+        self.down = False
+        if lock:
+            self.lock()
         self._open_stream()
 
     def _resolve(self) -> None:
@@ -310,7 +318,52 @@ class StreamSource:
             print("camera : %s is %s" % (self.host, ip))
         self.ip = ip
         self.stream_url = "%s://%s:%d/stream" % (self.scheme, ip, self.stream_port)
-        self.snap_url = "%s://%s%s%s/snap" % (self.scheme, ip, self.port_part, self.path)
+        self.control = "%s://%s%s%s" % (self.scheme, ip, self.port_part, self.path)
+        self.snap_url = self.control + "/snap"
+
+    def _status(self) -> dict:
+        r = self.requests.get(self.control + "/status", timeout=self.timeout)
+        r.raise_for_status()
+        return r.json()
+
+    def lock(self, reason: str = "") -> bool:
+        """Freeze the sensor's gain, exposure and white balance, and check that it took.
+
+        The model was trained on frames shot locked (vision/capture.py --lock), and a
+        locked OV2640 sees colour very differently from an auto-white-balanced one: AWB
+        off takes its gain stage with it, which is the heavy green cast every training
+        frame carries. Left on auto, the board "corrects" that cast away, and yellow,
+        orange-green and dark-green stop looking like what the model learned. The board
+        boots unlocked, so this is done on every start rather than left to a curl that is
+        easy to forget. The board's own read-back is what is trusted, not the 200.
+        """
+        try:
+            self.requests.get(self.control + "/lock", timeout=self.timeout) \
+                .raise_for_status()
+            st = self._status()
+        except Exception as e:  # noqa: BLE001
+            print("camera : WARNING - could not lock the sensor (%s). Detections will be "
+                  "taken on auto colour, which the model was not trained on." % e)
+            return False
+        if st.get("awb") == 0 and st.get("aec") == 0 and st.get("agc") == 0:
+            print("camera : sensor locked (AGC/AEC/AWB off)%s"
+                  % (" - " + reason if reason else ""))
+            return True
+        print("camera : WARNING - lock requested but the board still reports auto: "
+              "awb=%s aec=%s agc=%s" % (st.get("awb"), st.get("aec"), st.get("agc")))
+        return False
+
+    def _recovered(self) -> None:
+        """The camera answered again after failing. If it restarted, it came back on auto."""
+        self.down = False
+        if not self.want_lock:
+            return
+        try:
+            st = self._status()
+        except Exception:  # noqa: BLE001 - it will be checked again on the next recovery
+            return
+        if not st.get("locked") or st.get("awb") or st.get("aec") or st.get("agc"):
+            self.lock("it came back unlocked, so it probably restarted")
 
     def _open_stream(self) -> None:
         try:
@@ -350,8 +403,11 @@ class StreamSource:
         try:
             r = self.requests.get(self.snap_url, timeout=self.timeout)
             r.raise_for_status()
+            if self.down:
+                self._recovered()
             return cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_COLOR)
         except Exception:  # noqa: BLE001
+            self.down = True
             # The board may have come back on a new DHCP lease: look its name up again,
             # at most every RERESOLVE_SEC, so it is found without restarting the detector.
             if time.monotonic() - self.resolved_at >= self.RERESOLVE_SEC:
@@ -622,15 +678,36 @@ class FrameServer:
 # --------------------------------------------------------------------------- labels
 
 
-def load_labels(explicit: str | None) -> tuple[list[str], dict]:
+def labels_file(model_path: Path) -> Path:
+    """Where a model's class names live: beside it, same name, .labels."""
+    return model_path.with_suffix(".labels")
+
+
+def load_labels(explicit: str | None, model_path: Path) -> tuple[list[str], dict]:
     """Class names in the model's output order, and the label -> element mapping.
+
+    A .tflite carries no class names, so they travel beside it: 6-rocks-fomo.tflite has
+    6-rocks-fomo.labels, one name per line in the model's output order (background
+    excluded; # starts a comment). Swapping the model then swaps the names with it, and
+    nothing that starts the detector -- run-all.bat included -- needs editing. --labels
+    still wins. The old guess from the training folders is the last resort, and says so,
+    because it is only right for the model those folders trained.
 
     The element a rock stands for lives in the manifest, never in the model, for the same
     reason console/data/compositions.json is console-side: the arena can be re-dressed
     without retraining anything.
     """
+    side = labels_file(model_path)
     if explicit:
         labels = [s.strip() for s in explicit.split(",") if s.strip()]
+        print("labels : from --labels")
+    elif side.exists():
+        labels = [ln.split("#", 1)[0].strip()
+                  for ln in side.read_text(encoding="utf-8").splitlines()]
+        labels = [ln for ln in labels if ln]
+        if not labels:
+            sys.exit("%s is empty -- one class name per line, in the model's order" % side)
+        print("labels : from %s" % side.name)
     else:
         labels = []
         train = HERE / "dataset" / "labelled" / "train"
@@ -639,7 +716,10 @@ def load_labels(explicit: str | None) -> tuple[list[str], dict]:
                             if d.is_dir() and not d.name.startswith("_")
                             and d.name != "upload")
         if not labels:
-            sys.exit("could not work out the class names -- pass --labels a,b")
+            sys.exit("no class names for %s -- write them to %s, one per line in the "
+                     "model's order, or pass --labels a,b" % (model_path.name, side))
+        print("labels : WARNING - no %s, so guessing from the training folders (%s). "
+              "That is only right for the model those folders trained." % (side.name, train))
 
     elements = {}
     if MANIFEST.exists():
@@ -654,7 +734,10 @@ def find_model(explicit: str | None) -> Path:
         if not p.exists():
             sys.exit("no such model: %s" % p)
         return p
-    found = sorted(MODEL_DIR.glob("*.tflite")) if MODEL_DIR.is_dir() else []
+    # Newest by modification time, as --model's help says. Sorting by name picked
+    # rock-fomo.tflite over a newer 6-rocks-fomo.tflite, because "r" sorts after "6".
+    found = sorted(MODEL_DIR.glob("*.tflite"), key=lambda f: f.stat().st_mtime) \
+        if MODEL_DIR.is_dir() else []
     if not found:
         sys.exit("no .tflite in %s\n"
                  "  Edge Impulse -> Deployment -> TensorFlow Lite -> Build,\n"
@@ -785,10 +868,14 @@ def main(argv=None) -> int:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--url", help="board base URL, e.g. http://rover-cam.local")
     p.add_argument("--stream-port", type=int, default=81)
+    p.add_argument("--no-lock", action="store_true",
+                   help="leave the camera's auto exposure and white balance alone. By "
+                        "default the sensor is locked at start, as the training frames "
+                        "were, and locked again if the board comes back after a restart")
     p.add_argument("--source", help="a folder of stills instead of the board")
     p.add_argument("--model", help="path to the .tflite (default: newest in vision/model)")
     p.add_argument("--labels", help="comma-separated class names in the model's order "
-                                    "(default: the training folder names)")
+                                    "(default: the model's .labels file beside it)")
     p.add_argument("--threshold", type=float, default=0.5,
                    help="confidence a cell needs to count (default 0.5)")
     p.add_argument("--min-confidence", type=float, default=0.7,
@@ -826,8 +913,8 @@ def main(argv=None) -> int:
         print("warning: --no-window without --serve; the video goes nowhere")
     show_window = not args.no_window
 
-    labels, elements = load_labels(args.labels)
     model_path = find_model(args.model)
+    labels, elements = load_labels(args.labels, model_path)
     model = Fomo(model_path, labels)
     print("model  : %s, %dx%d input, classes: %s"
           % (model_path.name, model.width, model.height, ", ".join(model.labels)))
@@ -836,7 +923,7 @@ def main(argv=None) -> int:
 
     replay_fps = REPLAY_FPS if not show_window and not args.bench else 0.0
     source = FolderSource(Path(args.source), fps=replay_fps) if args.source \
-        else StreamSource(args.url, args.stream_port)
+        else StreamSource(args.url, args.stream_port, lock=not args.no_lock)
     reporter = None if args.no_console or args.bench \
         else ConsoleReporter(args.console, args.report_every, view_rate=args.view_rate)
     server = FrameServer(args.serve, max(1, min(100, args.jpeg_quality))) \
